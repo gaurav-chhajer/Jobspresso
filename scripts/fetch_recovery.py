@@ -164,18 +164,27 @@ def run_round(client, deadline, stop, *, path=STATE_PATH):
             except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError) as error:
                 attempts = min(row['attempts'] + 1, 32)
                 delay = min(3600, 60 * 2 ** min(attempts - 1, 6))
+                # A fenced stale request was definitively rejected before writing.
+                # Refresh its catalog/payload next round without carrying network backoff.
+                if isinstance(error, worker.HostedInputsChanged):
+                    attempts, delay = 0, 0
                 response = error.response if isinstance(error, requests.RequestException) else None
                 status = (error.status if isinstance(error, worker.HostedOperationError) else
                           response.status_code if response is not None else None)
                 code = type(error).__name__ + (':' + str(status) if status else '')
+                rejected_payload = (isinstance(error, worker.HostedOperationError) and status == 400 and
+                                    conn.execute('SELECT payload IS NOT NULL FROM feeds WHERE company_id=?',
+                                                 (row['company_id'],)).fetchone()[0])
                 with conn:
-                    if isinstance(error, worker.HostedInputsChanged):
+                    # A definitive validation rejection cannot succeed unchanged. Refetch on
+                    # the next scheduled attempt; uncertain writes retain their exact request.
+                    if isinstance(error, worker.HostedInputsChanged) or rejected_payload:
                         conn.execute('UPDATE feeds SET payload=NULL,request=NULL,batch_index=0 WHERE company_id=?',
                                      (row['company_id'],))
                     conn.execute("UPDATE feeds SET status='pending',attempts=?,due=?,error=? WHERE company_id=?",
                                  (attempts, time.time() + delay, code, row['company_id']))
-                transferred = conn.execute('SELECT payload IS NOT NULL FROM feeds WHERE company_id=?',
-                                           (row['company_id'],)).fetchone()[0]
+                transferred = rejected_payload or conn.execute(
+                    'SELECT payload IS NOT NULL FROM feeds WHERE company_id=?', (row['company_id'],)).fetchone()[0]
                 worker.report_health(client, 'fetch', 'failed', row['company_id'],
                                      error_code='transfer_error' if transferred else 'source_error')
                 logger.error('Feed remains pending: company_id=%s error=%s retry_seconds=%s attempts=%s',

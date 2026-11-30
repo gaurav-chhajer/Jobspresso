@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import datetime, timezone
+from functools import lru_cache
 
 import requests
 
@@ -227,6 +228,7 @@ _KNOWN_ALIAS_TERMS = tuple((_normalized_terms(group[0]), frozenset(_normalized_t
                            for group in KNOWN_ALIAS_GROUPS)
 
 
+@lru_cache(maxsize=4096)
 def title_terms(title):
     """Recognize equivalent titles without removing levels or specializations."""
     terms = _normalized_terms(title)

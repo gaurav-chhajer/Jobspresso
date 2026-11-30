@@ -398,8 +398,9 @@ class CareerSourceTests(unittest.TestCase):
     def test_sap_and_nomura_complete_listings(self):
         payload = dict(totalJobs=1, jobSearchResult=[dict(response=dict(
             id='1', unifiedStandardTitle='Analyst', jobLocationShort=['Mumbai<br/>']))])
-        with patch.object(sources.Feed, 'json', return_value=payload):
+        with patch.object(sources.Feed, 'json', return_value=payload) as request:
             self.assertEqual(sources.fetch('wipro')[0]['location'], 'Mumbai')
+            self.assertEqual(request.call_args.kwargs['data']['sortBy'], 'date')
         html = 'Results 1 to 1 of 1<tr class="data-row"><td><a class="jobTitle-link" href="/Nomura/job/Analyst/1/">Analyst</a><span class="jobLocation">Mumbai, IN</span></td></tr>'
         with patch.object(sources.Feed, 'request', return_value=html):
             self.assertEqual(sources.fetch('nomura')[0]['location'], 'Mumbai, IN')

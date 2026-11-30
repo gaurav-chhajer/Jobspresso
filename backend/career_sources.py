@@ -23,6 +23,7 @@ CONNECT_TIMEOUT_SECONDS = 15
 READ_TIMEOUT_SECONDS = 60
 SOURCES = {
     'yc': ('Y Combinator startup jobs', 'yc', 'https://www.ycombinator.com'),
+    'two_dots': ('Two Dots', 'yc_company', 'https://www.ycombinator.com'),
     'synechron': ('Synechron', 'workday', 'https://synechron.wd1.myworkdayjobs.com'),
     'hsbc': ('HSBC', 'eightfold', 'https://portal.careers.hsbc.com'),
     'postman': ('Postman', 'workday', 'https://postman.wd108.myworkdayjobs.com'),
@@ -161,7 +162,8 @@ BOARD_SLUGS = {'instrumentl': 'Instrumentl', 'sourcegraph': 'sourcegraph91',
                'sprinto': 'Sprinto', 'weekday': 'weekdayworks', 'ocrolus': 'ocrolusinc',
                'renaissance': 'renaissancelearning-nam', 'vgs': 'verygoodsecurity',
                'abnormal': 'abnormalsecurity', 'missionwired': 'MissionWired',
-               'schneidergeospatial': 'schneidergis', 'himsandhers': 'hims-and-hers'}
+               'schneidergeospatial': 'schneidergis', 'himsandhers': 'hims-and-hers',
+               'two_dots': 'two-dots'}
 WORKDAY = {'synechron': ('synechron', 'SynechronCareers'), 'hotstar': ('jiostar', 'JioStar'), 'bofa': ('ghr', 'lateral-us'),
            'postman': ('postman', 'careers'), 'pwc': ('pwc', 'Global_Experienced_Careers'),
            'salesforce': ('salesforce', 'External_Career_Site'),
@@ -500,6 +502,9 @@ def _listings(feed, rows=None):
     if kind == 'yc':
         from backend.yc_career_source import listings
         return listings(feed, rows)
+    if kind == 'yc_company':
+        from backend.yc_career_source import company_listings
+        return company_listings(feed, rows, slug)
     if kind in ('remote', 'atlassian', 'deel', 'shopify'):
         from backend.remote_career_sources import listings
         return listings(feed, rows)
@@ -1186,7 +1191,7 @@ def prepare_job(job_row, deadline=None):
             employment = raw.get('employmentType')
         else:
             detail = structured_job(feed.request(result['url']))
-            if key == 'yc' and (not isinstance(detail.get('hiringOrganization'), dict) or
+            if kind in ('yc', 'yc_company') and (not isinstance(detail.get('hiringOrganization'), dict) or
                                detail['hiringOrganization'].get('name') != raw.get('employer_name')):
                 raise ValueError('YC job employer changed since fetching')
             description = detail['description']

@@ -29,6 +29,16 @@ class WorkerHealthTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save(self.conn, invalid)
 
+    def test_old_success_is_stale_without_erasing_last_success(self):
+        save(self.conn, dict(worker='fetch', company_id=1, state='success', job_count=4, error_code=''))
+        original = observations(self.conn, datetime.now(timezone.utc))[('fetch', 1)]
+        stamp = datetime.fromisoformat(original['updated_at'])
+        self.assertEqual(observations(self.conn, stamp + timedelta(hours=1))[('fetch', 1)]['display_state'], 'Success')
+        stale = observations(self.conn, stamp + timedelta(hours=1, seconds=1))[('fetch', 1)]
+        self.assertEqual(stale['display_state'], 'Stale')
+        self.assertEqual(stale['last_success_at'], original['last_success_at'])
+        self.assertEqual(stale['job_count'], 4)
+
     def test_active_company_reports_keep_running_fetch_fresh(self):
         value = dict(worker='fetch', company_id=0, state='running', job_count=0, error_code='')
         save(self.conn, value)

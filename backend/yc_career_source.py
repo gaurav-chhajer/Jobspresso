@@ -26,6 +26,34 @@ def employer(raw):
     return name.strip(), path.rsplit('/', 1)[1]
 
 
+def company_listings(feed, rows, slug):
+    """Read one employer's public board, retaining additive ingestion semantics."""
+    path = '/companies/' + slug
+    page = properties(feed.request(path + '/jobs'))
+    company = page.get('company')
+    name = sources.SOURCES[feed.key][0]
+    if (not isinstance(company, dict) or company.get('slug') != slug or
+            company.get('name') != name or page.get('companyUrl') != feed.origin + path):
+        raise ValueError('YC company identity does not match the registered employer')
+    items = page.get('jobPostings')
+    if not isinstance(items, list) or len(items) > sources.MAX_LISTINGS:
+        raise ValueError('YC company listings are invalid')
+    seen = set()
+    for item in items:
+        if (not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] <= 0 or
+                item['id'] in seen or item.get('companyName') != name or item.get('companyUrl') != path):
+            raise ValueError('YC company posting identity is invalid or repeated')
+        url = item.get('url')
+        if not isinstance(url, str) or not re.fullmatch(re.escape(path) + r'/jobs/[a-zA-Z0-9_-]+', url):
+            raise ValueError('YC company job URL is invalid')
+        row = sources.job(feed.key, 'yc-' + str(item['id']), item.get('title'), item.get('location'),
+                          feed.origin + url, employment=item.get('type'))
+        row['raw_json'].update(employer_name=name, employer_path=path)
+        rows.append(row)
+        seen.add(item['id'])
+    return rows
+
+
 def listings(feed, rows):
     root = properties(feed.request('/jobs/role/all'))
     roles = root.get('jobRoles')

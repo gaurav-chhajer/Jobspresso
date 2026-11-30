@@ -317,6 +317,8 @@ recently scored run first, with up to five evaluations per account and twenty
 total per cycle; `--max-scores 1` through `--max-scores 100` changes the total
 budget. Scoring itself makes no provider requests. Pending work continues next cycle.
 Inputs are rechecked under a write transaction before saving a score.
+Title normalization reuses at most 4,096 immutable results per process to reduce
+repeated queue scans; role constraints and matching order remain unchanged.
 
 ### Matching triggered by user changes
 
@@ -407,10 +409,16 @@ To diagnose an empty Groq queue, run the read-only report against the authoritat
 database with the same Python environment and `GROQ_MODEL` as the web app:
 `python -B -m scripts.diagnose_groq_queue /absolute/path/to/data/jobs.db`.
 It reports per-account exclusion counts for current scores, subscriptions,
-employment/seniority, role/location/stipend preferences, and role-family aliases.
+employment/seniority, role/location/stipend preferences (including administrator
+India-only eligibility), and role-family aliases.
 It does not print resumes, preferences, job descriptions or credentials, insert
 temporary jobs, change filters, make provider requests, or send emails. A local
 database report does not establish the cause of an empty hosted queue.
+
+Migration `067_matching_title_index.sql` adds a covering index for the matching
+queue's title shortlist, avoiding reads of full posting payloads at that stage.
+Back up the database before applying it with the existing migration command.
+The index preserves postings, scores, and matching eligibility rules.
 
 Set `TAVILY_API_KEY`, `TAVILY_API_KEY_2`, and optionally `TAVILY_API_KEY_3` in the
 worker computer's private `.env` to enable Tavily alongside the existing ATS/company
@@ -1720,6 +1728,13 @@ Receipts commit atomically with jobs and matching tasks. After a timeout the
 worker checks the receipt before replaying its exact request. A newer transfer
 or changed catalog invalidates stale pending content. Every batch must have an
 acknowledged job count and content digest before a company is marked saved.
+An HTTP 400 validation rejection clears the rejected local payload so the next
+scheduled attempt reads the source again; previously acknowledged jobs remain.
+Timeouts and server errors retain the exact pending request for reconciliation.
+A definitively rejected stale transfer resets accumulated network backoff and
+becomes eligible for a fresh catalog and payload on the next recovery round.
+Feed uploads allow 30 seconds for connection/upload socket operations and 90
+seconds for response reads, accommodating large batches on slower connections.
 Large feeds retain the existing additive ingestion policy; unseen jobs are not
 closed by individual batches. Incomplete or repeated pagination stays pending.
 
@@ -1732,3 +1747,6 @@ and its returned jobs were acknowledged, subject to existing source scope and
 eligibility filtering; it does not imply discovery-only or disabled boards were
 fetched. Spool limits are 64 MiB per company and 512 MiB total; reaching a limit
 leaves the company pending and reports an error.
+The administrator health view marks a successful company fetch older than one
+hour as stale (two expected refresh intervals), retaining its last success time
+and saved count for diagnosis. A past success does not imply current coverage.

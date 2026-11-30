@@ -267,11 +267,16 @@ class HostedClient:
             raise ValueError("Hosted request exceeds transfer limit")
         # Worker endpoints reject cookies, including any set by the hosting proxy.
         self.session.cookies.clear()
+        # Requests uses the connection socket timeout while uploading the body.
+        # Large feed batches need more than ten seconds on slower connections.
+        timeout = (30, 90) if data is not None and path in ("snapshot", "observations") else (10, 90)
+        if path == "groq-status":
+            timeout = (10, 20)
         with self.session.request("GET" if data is None else "POST",
                                   self.origin + "/internal/worker/" + path,
                                   data=encoded,
                                   headers={"Content-Type": "application/json"},
-                                  timeout=(10, 20) if path == "groq-status" else (10, 90),
+                                  timeout=timeout,
                                   allow_redirects=False, stream=True) as response:
             if response.status_code == 409:
                 raise HostedInputsChanged("Hosted inputs changed; work deferred")

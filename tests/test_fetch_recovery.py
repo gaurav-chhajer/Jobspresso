@@ -98,6 +98,25 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.state()['job_count'], 1)
         self.assertEqual(self.state()['last_success'], 1060)
 
+    def test_rejected_batch_refetches_without_losing_acknowledged_jobs(self):
+        self.setup_recovery()
+        invalid = [self.jobs[0], dict(external_id='corrected', title='', raw_json={})]
+        corrected = [self.jobs[0], dict(external_id='corrected', title='Data Analyst', raw_json={})]
+        with patch.object(worker, 'MAX_JOBS', 1), \
+                patch.object(worker, '_download_company', side_effect=[invalid, corrected]) as download:
+            self.run_round()
+            self.assertEqual(self.state()['status'], 'pending')
+            self.assertEqual(self.state()['error'], 'HostedOperationError:400')
+            self.assertIsNone(self.state()['payload'])
+            self.assertIsNone(self.state()['request'])
+            self.assertEqual(self.state()['batch_index'], 0)
+            self.assertEqual(self.conn.execute("SELECT count(*) FROM jobs WHERE external_id='recovered'").fetchone()[0], 1)
+            self.run_round(1060)
+            self.assertEqual(download.call_count, 2)
+        self.assertEqual(self.state()['status'], 'saved')
+        self.assertEqual(self.state()['job_count'], 2)
+        self.assertEqual(self.conn.execute("SELECT title FROM jobs WHERE external_id='corrected'").fetchone()[0], 'Data Analyst')
+
     def test_failure_health_is_accepted_by_live_endpoint_contract(self):
         self.setup_recovery()
         self.timeout_before_commit = True
@@ -132,8 +151,21 @@ class RecoveryTests(unittest.TestCase):
             self.run_round(1060)
         self.assertEqual(self.state()['status'], 'pending')
         self.assertIsNone(self.state()['payload'])
+
         self.assertEqual(self.conn.execute('SELECT count(*) FROM jobs WHERE is_active=1 AND company_id=?',
                                          (self.company['id'],)).fetchone()[0], 0)
+
+    def test_stale_transfer_resets_accumulated_network_backoff(self):
+        self.setup_recovery()
+        with closing(recovery.connect(self.path)) as conn:
+            recovery.synchronize(conn, [self.company])
+            with conn:
+                conn.execute('UPDATE feeds SET attempts=12')
+        with patch.object(recovery, 'attempt', side_effect=worker.HostedInputsChanged()):
+            self.run_round()
+        self.assertEqual(self.state()['attempts'], 0)
+        self.assertEqual(self.state()['due'], 1000)
+        self.assertEqual(self.state()['error'], 'HostedInputsChanged')
 
     def test_receipt_failure_rolls_back_job_changes(self):
         self.setup_recovery()

@@ -32,7 +32,7 @@ def inspect_queue(conn):
     reports = []
     for user in users:
         profile = role_titles.current(conn, user)
-        effective = role_titles.filtering_user(user, profile)
+        effective = pipeline.account_filtering_user(conn, role_titles.filtering_user(user, profile))
         preferences = json.loads(effective['preferences_json'])
         remaining = dict.fromkeys(STAGES, 0)
         after = 0
@@ -57,13 +57,16 @@ def inspect_queue(conn):
             # The existing filter prints aggregate diagnostics. Keep those on stderr,
             # preserving stdout as a machine-readable report without suppressing errors.
             with redirect_stdout(sys.stderr):
-                page = pipeline.filter_jobs_for_user(page, dict(user, preferences_json=json.dumps(selected)))
+                page = pipeline.filter_jobs_for_user(page, dict(effective, _admin_india_only=False,
+                                                                preferences_json=json.dumps(selected)))
                 remaining['employment_and_seniority'] += len(page)
                 for stage, key in (('role_preferences', 'roles'), ('location_preferences', 'locations'),
                                    ('stipend', 'min_stipend')):
                     if key in preferences:
                         selected[key] = preferences[key]
-                    page = pipeline.filter_jobs_for_user(page, dict(user, preferences_json=json.dumps(selected)))
+                    india_only = effective['_admin_india_only'] and stage != 'role_preferences'
+                    page = pipeline.filter_jobs_for_user(page, dict(effective, _admin_india_only=india_only,
+                                                                    preferences_json=json.dumps(selected)))
                     remaining[stage] += len(page)
             if profile is not None:
                 remaining['role_family'] += len(role_titles.select(page, profile))

@@ -29,6 +29,10 @@ def observations(conn, now):
         item['display_state'] = ('Stale' if (not item['company_id'] or item['state'] == 'running')
                                  and now - datetime.fromisoformat(item['updated_at']) > timedelta(minutes=15)
                                  else item['state'].title())
+        # Two missed thirty-minute refreshes must not remain a current success.
+        if (item['worker'] == 'fetch' and item['company_id'] and item['state'] == 'success'
+                and now - datetime.fromisoformat(item['updated_at']) > timedelta(hours=1)):
+            item['display_state'] = 'Stale'
         result[(item['worker'], item['company_id'])] = item
     fetch = result.get(('fetch', 0))
     if fetch and fetch['state'] == 'running':

@@ -19,6 +19,22 @@ def profile():
 
 
 class TitleTests(unittest.TestCase):
+    def test_title_normalization_cache_is_bounded_and_preserves_constraints(self):
+        role_titles.title_terms.cache_clear()
+        try:
+            titles = ('SWE', 'Software Engineer', 'Software Engineer II',
+                      'Python Developer', 'Security Software Engineer', 'C++ Developer')
+            expected = [role_titles.title_terms.__wrapped__(title) for title in titles]
+            for _ in range(2):
+                self.assertEqual([role_titles.title_terms(title) for title in titles], expected)
+            self.assertNotEqual(expected[1], expected[2])
+            for index in range(4100):
+                role_titles.title_terms('Software Engineer ' + str(index))
+            self.assertEqual(role_titles.title_terms.cache_info().currsize, 4096)
+            self.assertEqual([role_titles.title_terms(title) for title in titles], expected)
+        finally:
+            role_titles.title_terms.cache_clear()
+
     def test_five_to_seven_distinct_families_with_real_line_references(self):
         for count in (5, 6, 7):
             value = profile()

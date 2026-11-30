@@ -1236,6 +1236,25 @@ class CloudRunnerTests(unittest.TestCase):
             client.close()
             session.return_value.close.assert_called_once()
 
+    def test_feed_upload_timeout_is_bounded_and_does_not_change_other_requests(self):
+        with patch.dict(os.environ, STUDENTCONNECT_WORKER_KEY=KEY,
+                        STUDENTCONNECT_BASE_URL="https://example.test"), patch.object(runner.requests, "Session") as session:
+            response = session.return_value.request.return_value.__enter__.return_value
+            response.status_code = 200
+            response.iter_content.return_value = [b'{}']
+            client = runner.HostedClient()
+            try:
+                for route, payload, expected in (("snapshot", {}, (30, 90)),
+                                                  ("observations", {}, (30, 90)),
+                                                  ("companies", None, (10, 90)),
+                                                  ("email", {}, (10, 90)),
+                                                  ("groq-status", {}, (10, 20))):
+                    with self.subTest(route=route):
+                        client.call(route, payload)
+                        self.assertEqual(session.return_value.request.call_args.kwargs["timeout"], expected)
+            finally:
+                client.close()
+
 
 class LocalHostedWatcherTests(unittest.TestCase):
     def setUp(self):

@@ -113,6 +113,26 @@ class QueueDiagnosticTests(unittest.TestCase):
         self.assertEqual(report['reason'], 'all_active_jobs_already_scored')
         self.assertEqual(report['excluded']['unscored'], 2)
 
+    def test_title_shortlist_uses_covering_index_and_retains_matching_results(self):
+        query = 'SELECT j.id,j.title ' + pipeline._UNSCORED_JOBS + ' ORDER BY j.id'
+        plan = self.conn.execute('EXPLAIN QUERY PLAN ' + query, (1, 1, 1)).fetchall()
+        self.assertTrue(any('COVERING INDEX jobs_active_company_title' in row[3] for row in plan))
+        self.assertEqual(self.inspect()['remaining']['role_family'], 2)
+        self.conn.execute('INSERT INTO user_settings(user_id,subscriptions_configured) VALUES(1,1)')
+        self.conn.commit()
+        self.assertEqual(self.inspect()['remaining']['role_family'], 0)
+
+    def test_title_index_migration_preserves_existing_postings(self):
+        migration = Path(pipeline.__file__).parent / 'migrations' / '067_matching_title_index.sql'
+        with sqlite3.connect(':memory:') as conn:
+            conn.execute('CREATE TABLE jobs(id INTEGER PRIMARY KEY,company_id INTEGER,title TEXT,is_active INTEGER,raw_json TEXT)')
+            conn.executemany('INSERT INTO jobs VALUES(?,?,?,?,?)',
+                             [(1, 1, 'Software Engineer', 1, '{"description":"Fixture"}'),
+                              (2, 1, 'Older posting', 0, '{}')])
+            before = conn.execute('SELECT * FROM jobs ORDER BY id').fetchall()
+            conn.executescript(migration.read_text(encoding='utf-8'))
+            self.assertEqual(conn.execute('SELECT * FROM jobs ORDER BY id').fetchall(), before)
+
     def test_subscription_and_inactive_job_gates(self):
         self.conn.execute('INSERT INTO user_settings(user_id,subscriptions_configured) VALUES(1,1)')
         self.conn.commit()
@@ -148,6 +168,18 @@ class QueueDiagnosticTests(unittest.TestCase):
         self.assertEqual(report['remaining']['stipend'], 2)
         self.assertEqual(report['excluded']['role_family'], 2)
         self.assertEqual(report['reason'], 'no_matching_role_family_aliases')
+
+    def test_admin_india_policy_matches_actual_work_endpoint(self):
+        self.conn.execute('UPDATE accounts SET is_admin=1 WHERE user_id=1')
+        self.preferences(admin_india_only=True)
+        self.conn.execute("UPDATE jobs SET location='New York, United States',raw_json='{}'")
+        self.conn.commit()
+        report = self.inspect()
+        self.assertEqual(report['remaining']['role_family'], 0)
+        self.assertEqual(report['excluded']['location_preferences'], 2)
+        self.conn.execute("UPDATE jobs SET location='Pune, India'")
+        self.conn.commit()
+        self.assertEqual(self.inspect()['remaining']['role_family'], 2)
 
     def test_missing_and_insufficient_profiles_are_distinguished(self):
         self.conn.execute('DELETE FROM resume_role_titles')
