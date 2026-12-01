@@ -6,11 +6,13 @@ description request for every worldwide vacancy during the evening fetch.
 
 import hashlib
 import json
+import logging
 import re
 import time
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import quote, urljoin, urlsplit
+from xml.etree import ElementTree
 
 import requests
 
@@ -21,6 +23,7 @@ MAX_DESCRIPTION = 250000
 LEVER_PAGE_SIZE = 100
 CONNECT_TIMEOUT_SECONDS = 15
 READ_TIMEOUT_SECONDS = 60
+SOURCE_READ_ATTEMPTS = 3
 SOURCES = {
     'yc': ('Y Combinator startup jobs', 'yc', 'https://www.ycombinator.com'),
     'two_dots': ('Two Dots', 'yc_company', 'https://www.ycombinator.com'),
@@ -233,9 +236,25 @@ class Feed:
             hosts.add('jobs.deel.com')  # Official listing links publish details on this host.
         if urlsplit(url).scheme != 'https' or urlsplit(url).netloc not in hosts:
             raise ValueError('Career request must stay on its allowlisted host')
-        remaining = self.deadline - time.monotonic()
-        if remaining < 1:
-            raise ValueError('Career feed time budget exhausted; snapshot withheld')
+        # All Feed requests are read-only listings/searches or job details, including
+        # search POSTs. Never retry certificate failures, HTTP rejections or bad data.
+        for attempt in range(SOURCE_READ_ATTEMPTS):
+            remaining = self.deadline - time.monotonic()
+            if remaining < 1:
+                raise ValueError('Career feed time budget exhausted; snapshot withheld')
+            try:
+                return self._request_once(url, data, params, remaining)
+            except requests.exceptions.SSLError:
+                raise
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
+                delay = 2 ** attempt
+                if attempt == SOURCE_READ_ATTEMPTS - 1 or self.deadline - time.monotonic() <= delay + 1:
+                    raise
+                logging.getLogger(__name__).warning('Career read interrupted: source=%s error=%s attempt=%s retry_seconds=%s',
+                                                   self.key, type(error).__name__, attempt + 1, delay)
+                time.sleep(delay)
+
+    def _request_once(self, url, data, params, remaining):
         with self.session.request('POST' if data is not None else 'GET', url,
                                   json=data, params=params,
                                   timeout=(min(CONNECT_TIMEOUT_SECONDS, remaining),
@@ -430,18 +449,27 @@ def apple_location(item):
                                                            place.get('countryName')))) for place in places)) or None
 
 
-def fetch(key, deadline=None, *, require_complete=False):
-    import logging
+def fetch(key, deadline=None, *, require_complete=False, coverage=None):
+    """Return validated jobs; optional coverage records whether every listing was confirmed."""
+    if coverage is not None:
+        if not isinstance(coverage, dict):
+            raise ValueError('Career coverage observation must be an object')
+        coverage['complete'] = True
     from backend.job_ingestion import deduplicate, mode_for_source
     mode = mode_for_source(key)
     feed = Feed(key, deadline if deadline is not None else time.monotonic() + 300)
     try:
         rows = []
         try:
-            _listings(feed, rows)
+            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc') and not require_complete:
+                _listings(feed, rows, allow_count_changes=True)
+            else:
+                _listings(feed, rows)
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
             if require_complete or mode != 'observed' or not rows:
                 raise
+            if coverage is not None:
+                coverage['complete'] = False
             # Only fixed local messages are safe; external exception text can
             # contain response bodies, URLs or credentials. Local raise sites
             # identify other validation failures without exposing those values.
@@ -475,10 +503,17 @@ def fetch(key, deadline=None, *, require_complete=False):
                 location, response.status_code if response is not None else 'unavailable')
         if len(rows) > MAX_LISTINGS or mode == 'snapshot' and len({row['external_id'] for row in rows}) != len(rows):
             raise ValueError('Career snapshot is oversized or contains duplicate jobs')
+        if feed.progress.get('coverage_incomplete') is True:
+            if require_complete:
+                raise ValueError('Career feed contains unavailable source records; complete coverage unconfirmed')
+            if coverage is not None:
+                coverage['complete'] = False
         if mode == 'observed' and len({row['external_id'] for row in rows}) != len(rows):
             if require_complete:
                 raise ValueError('Repeated pagination cannot confirm complete source coverage')
             logging.getLogger(__name__).warning('Repeated paginated observations: source=%s rows=%s', key, len(rows))
+            if coverage is not None:
+                coverage['complete'] = False
         rows = deduplicate(rows, mode)
         # The same senior-title rule already governs eligibility in the pipeline.
         # Apply it before transfer to keep large enterprise snapshots bounded.
@@ -494,10 +529,14 @@ def fetch(key, deadline=None, *, require_complete=False):
         feed.close()
 
 
-def _listings(feed, rows=None):
+def _listings(feed, rows=None, *, allow_count_changes=False):
     key, kind, origin = feed.key, SOURCES[feed.key][1], feed.origin
     rows = [] if rows is None else rows
     expected = None
+    workday_offset = len(rows)
+    oracle_offset, oracle_slots = 0, 0
+    pwc_placeholders, pwc_placeholder_limit = 0, None
+    pwc_placeholder_ids = set()
     slug = BOARD_SLUGS.get(key, key)
     if kind == 'automattic':
         text = feed.request('/work-with-us/jobs/')
@@ -655,7 +694,6 @@ def _listings(feed, rows=None):
                     raise ValueError('Career description sections are invalid')
                 if not any(part.strip() for part in parts):
                     if kind == 'lever_paged':
-                        import logging
                         logging.getLogger(__name__).warning(
                             'Career posting withheld: source=%s job_id=%s reason=empty_description', key, item['id'])
                         continue
@@ -768,7 +806,7 @@ def _listings(feed, rows=None):
         if kind == 'workday':
             tenant, site = WORKDAY[key]
             path = f'/wday/cxs/{tenant}/{site}/jobs'
-            query = dict(appliedFacets={}, limit=20, offset=len(rows), searchText='')
+            query = dict(appliedFacets={}, limit=20, offset=workday_offset, searchText='')
             payload = feed.json(path, data=query)
             if key == 'salesforce' and isinstance(payload, dict) and 'jobPostings' not in payload:
                 # Workday intermittently omits the listings. Re-read the same
@@ -778,10 +816,36 @@ def _listings(feed, rows=None):
             feed.progress['advertised'] = count
             # Workday computes total only at offset zero. Subsequent pages
             # legitimately return total=0 alongside their jobPostings.
-            if rows and count == 0:
+            if workday_offset and count == 0:
                 count = expected
             batch = []
             for item in items:
+                if (key == 'pwc' and isinstance(item, dict) and set(item) == {'bulletFields'} and
+                        isinstance(item['bulletFields'], list) and len(item['bulletFields']) == 1 and
+                        isinstance(item['bulletFields'][0], str) and
+                        re.fullmatch(r'[0-9]{1,20}WD', item['bulletFields'][0])):
+                    if item['bulletFields'][0] in pwc_placeholder_ids:
+                        raise ValueError('PwC repeated an unavailable listing during pagination')
+                    pwc_placeholder_ids.add(item['bulletFields'][0])
+                    # Workday exposes unpublished slots in its count and public sitemap.
+                    # Require independent source evidence before excluding a nameless slot.
+                    if pwc_placeholder_limit is None:
+                        try:
+                            sitemap = ElementTree.fromstring(feed.request('/' + site + '/siteMap.xml'))
+                        except ElementTree.ParseError as error:
+                            raise ValueError('PwC official sitemap is invalid') from error
+                        urls = [entry.text for entry in sitemap.iter() if entry.tag == '{http://www.sitemaps.org/schemas/sitemap/0.9}loc']
+                        pwc_placeholder_limit = urls.count(origin + '/' + site + 'null')
+                        if not pwc_placeholder_limit or len(urls) != count and not allow_count_changes:
+                            raise ValueError('PwC unavailable listing is not confirmed by its official sitemap')
+                        if len(urls) != count:
+                            feed.progress['coverage_incomplete'] = True
+                    pwc_placeholders += 1
+                    if pwc_placeholders > pwc_placeholder_limit:
+                        raise ValueError('PwC unavailable listing count exceeds official sitemap evidence')
+                    logging.getLogger(__name__).warning('PwC unavailable public listing excluded: page=%s count=%s',
+                                                       page_number + 1, pwc_placeholders)
+                    continue
                 path = item['externalPath']
                 if not isinstance(path, str) or not path.startswith('/job/') or '_' not in path:
                     raise ValueError('Workday job path is invalid')
@@ -790,6 +854,7 @@ def _listings(feed, rows=None):
                     location = None  # Resolve the actual locations from the detail response.
                 batch.append(job(key, path.rsplit('_', 1)[1], item['title'], location,
                                  origin + '/en-US/' + site + path, employment=item.get('timeType')))
+            workday_offset += len(items)
         elif kind == 'google':
             text = feed.request('/about/careers/applications/jobs/results/', params=dict(page=page_number + 1))
             match = re.search(r'<span class="SWhIm">([\d,]+)</span>\s*jobs matched', text)
@@ -895,11 +960,22 @@ def _listings(feed, rows=None):
             site = ORACLE[key]
             payload = feed.json('/hcmRestApi/resources/latest/recruitingCEJobRequisitions', params={
                 'onlyData': 'true', 'expand': 'requisitionList',
-                'finder': f'findReqs;siteNumber={site},limit=100,offset={len(rows)}'})['items'][0]
+                'finder': f'findReqs;siteNumber={site},limit=100,offset={oracle_offset}'})['items'][0]
             count, items = total(payload['TotalJobsCount']), payload['requisitionList']
-            batch = [job(key, item['Id'], item['Title'], item.get('PrimaryLocation'),
-                         f'{origin}/hcmUI/CandidateExperience/en/sites/{site}/job/{item["Id"]}',
-                         version=item.get('PostedDate'), employment=item.get('JobSchedule')) for item in items]
+            batch = []
+            for item in items:
+                identifier = str(item['Id'])
+                if key == 'jpmorgan' and re.fullmatch(r'[0-9]{1,20}_[0-9]{1,20}_ORA_DELETED', identifier):
+                    feed.progress['coverage_incomplete'] = True
+                    logging.getLogger(__name__).warning('Oracle deleted source record withheld: source=%s page=%s', key, page_number + 1)
+                    continue
+                if not re.fullmatch(r'[0-9]{1,20}', identifier):
+                    raise ValueError('Oracle public job identity is invalid')
+                batch.append(job(key, identifier, item['Title'], item.get('PrimaryLocation'),
+                                 f'{origin}/hcmUI/CandidateExperience/en/sites/{site}/job/{identifier}',
+                                 version=item.get('PostedDate'), employment=item.get('JobSchedule')))
+            oracle_offset += 100
+            oracle_slots += len(items)
         elif kind == 'smartrecruiters':
             payload = feed.json('/v1/companies/NielsenIQ/postings',
                                 params=dict(country='in', limit=50, offset=len(rows)))
@@ -969,15 +1045,25 @@ def _listings(feed, rows=None):
         else:
             raise ValueError('Unsupported career connector')
         feed.progress['batch_rows'] = len(batch)
-        if not isinstance(items, list) or expected is not None and expected != count:
+        if not isinstance(items, list):
             raise ValueError('Career listing count changed; snapshot withheld')
+        if expected is not None and expected != count:
+            if not allow_count_changes:
+                raise ValueError('Career listing count changed; snapshot withheld')
+            feed.progress['coverage_incomplete'] = True
+            logging.getLogger(__name__).warning('Observed source count changed; continuing without complete coverage: '
+                                               'source=%s previous=%s current=%s', key, expected, count)
         expected = count
-        if not batch and len(rows) != expected:
+        received = (workday_offset if kind == 'workday' else oracle_slots if kind == 'oracle'
+                    else len(rows) + len(batch))
+        if not batch and not (kind in ('workday', 'oracle') and items) and received != expected:
             raise ValueError('Career pagination ended before the advertised count')
         rows.extend(batch)
-        if len(rows) == expected:
+        if received == expected:
+            if pwc_placeholder_limit is not None and pwc_placeholders != pwc_placeholder_limit:
+                raise ValueError('PwC unavailable listing count changed during pagination')
             return rows
-        if len(rows) > expected:
+        if received > expected:
             raise ValueError('Career pagination returned too many jobs')
     raise ValueError('Career pagination limit reached; snapshot withheld')
 

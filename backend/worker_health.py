@@ -9,7 +9,9 @@ def save(conn, value):
             or type(value['company_id']) is not int or not 0 <= value['company_id'] <= 2147483647
             or value['state'] not in ('running', 'idle', 'failed', 'success')
             or type(value['job_count']) is not int or not 0 <= value['job_count'] <= 1000000
-            or value['error_code'] not in ('', 'source_error', 'transfer_error', 'worker_error')):
+            or value['error_code'] not in ('', 'source_error', 'transfer_error', 'worker_error', 'coverage_incomplete')
+            or value['error_code'] == 'coverage_incomplete' and
+                (value['worker'] != 'fetch' or value['state'] != 'failed' or value['company_id'] == 0)):
         raise ValueError('Invalid worker observation')
     stamp = datetime.now(timezone.utc).isoformat()
     with conn:
@@ -29,6 +31,8 @@ def observations(conn, now):
         item['display_state'] = ('Stale' if (not item['company_id'] or item['state'] == 'running')
                                  and now - datetime.fromisoformat(item['updated_at']) > timedelta(minutes=15)
                                  else item['state'].title())
+        if item['error_code'] == 'coverage_incomplete':
+            item['display_state'] = 'Coverage incomplete'
         # Two missed thirty-minute refreshes must not remain a current success.
         if (item['worker'] == 'fetch' and item['company_id'] and item['state'] == 'success'
                 and now - datetime.fromisoformat(item['updated_at']) > timedelta(hours=1)):

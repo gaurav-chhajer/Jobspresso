@@ -1739,6 +1739,17 @@ Feed uploads allow 30 seconds for connection/upload socket operations and 90
 seconds for response reads, accommodating large batches on slower connections.
 Large feeds retain the existing additive ingestion policy; unseen jobs are not
 closed by individual batches. Incomplete or repeated pagination stays pending.
+Wipro, JPMorgan and PwC additionally transfer validated additive observations even
+when coverage is incomplete. Their receipt-verified jobs are retained, but the
+company remains pending with `coverage_incomplete`, retries after 30 minutes,
+and does not advance its last complete-fetch timestamp. Oracle's explicit
+`ORA_DELETED` records are withheld; paging advances by source positions.
+PwC's nameless Workday slots are excluded only when its official sitemap
+independently confirms the same number of unavailable (`null`) URLs. Pagination
+still counts those source slots, and unexpected omissions or changed counts fail.
+Read-only career searches and detail requests retry interrupted connections or
+reads at most three times, waiting one then two seconds within the existing
+source deadline. Certificate errors, HTTP rejections and invalid data are not retried.
 
 Recovery cannot repair a removed board, revoked credential, or incompatible
 source response by retrying. Such failures remain visible in worker health and

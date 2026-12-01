@@ -49,13 +49,15 @@ class MajorCompanySourceTests(unittest.TestCase):
         pages = [dict(total=2, jobPostings=[dict(title='Engineer', externalPath='/job/India/Engineer_123WD')]),
                  dict(total=0, jobPostings=[dict(bulletFields=['124WD'])])]
         with patch.object(sources.Feed, 'json', side_effect=pages), \
+                patch.object(sources.Feed, 'request', return_value='<urlset/>') as sitemap, \
                 patch.object(sources.Feed, 'close') as close, \
                 self.assertLogs('backend.career_sources', level='WARNING') as logs:
             jobs = sources.fetch('pwc')
         self.assertEqual([item['external_id'] for item in jobs], ['123WD'])
-        self.assertIn('Incomplete observations retained: source=pwc rows=1 error=KeyError', ' '.join(logs.output))
-        self.assertIn('reason=invalid_response_shape page=2 expected=2 advertised=0', ' '.join(logs.output))
+        self.assertIn('Incomplete observations retained: source=pwc rows=1 error=ValueError', ' '.join(logs.output))
+        self.assertIn('reason=validation_failed page=2 expected=2 advertised=0', ' '.join(logs.output))
         self.assertIn('location=_listings:', ' '.join(logs.output))
+        sitemap.assert_called_once_with('/Global_Experienced_Careers/siteMap.xml')
         close.assert_called_once()
 
     def test_google_partial_diagnostics_distinguish_count_parsing_and_deadline(self):

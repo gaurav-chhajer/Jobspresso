@@ -7,6 +7,17 @@ from backend.worker_health import save, observations
 
 
 class WorkerHealthTests(unittest.TestCase):
+    def test_incomplete_coverage_is_visible_without_claiming_success(self):
+        value = dict(worker='fetch', company_id=1, state='failed', job_count=5, error_code='coverage_incomplete')
+        save(self.conn, value)
+        current = observations(self.conn, datetime.now(timezone.utc))[('fetch', 1)]
+        self.assertEqual(current['display_state'], 'Coverage incomplete')
+        self.assertIsNone(current['last_success_at'])
+        self.assertEqual(current['job_count'], 5)
+        for change in (dict(worker='score'), dict(company_id=0), dict(state='success')):
+            with self.assertRaises(ValueError):
+                save(self.conn, dict(value, **change))
+
     def setUp(self):
         self.conn = sqlite3.connect(':memory:')
         self.addCleanup(self.conn.close)

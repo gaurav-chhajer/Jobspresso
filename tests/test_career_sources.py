@@ -2,7 +2,7 @@
 
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import requests
 
@@ -10,6 +10,115 @@ from backend import career_sources as sources
 
 
 class CareerSourceTests(unittest.TestCase):
+    def test_source_reads_retry_transient_interruptions_within_the_deadline(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 200
+        response.iter_content.return_value = [b'{}']
+        for data in (None, {'searchText': ''}):
+            feed = sources.Feed('pwc', 100)
+            try:
+                with patch.object(feed.session, 'request', side_effect=[requests.ConnectionError('private'), response]) as request, \
+                        patch.object(sources.time, 'monotonic', return_value=0), \
+                        patch.object(sources.time, 'sleep') as sleep, \
+                        self.assertLogs('backend.career_sources', level='WARNING') as logs:
+                    self.assertEqual(feed.request('/jobs', data=data), '{}')
+                self.assertEqual(request.call_count, 2)
+                self.assertEqual(request.call_args.args[0], 'GET' if data is None else 'POST')
+                sleep.assert_called_once_with(1)
+                self.assertNotIn('private', ' '.join(logs.output))
+            finally:
+                feed.close()
+
+    def test_source_retries_are_bounded_and_do_not_retry_tls_http_or_expired_budgets(self):
+        for error, calls, clock in ((requests.ConnectionError(), 3, None),
+                                    (requests.Timeout(), 3, None),
+                                    (requests.exceptions.ChunkedEncodingError(), 3, None),
+                                    (requests.exceptions.SSLError(), 1, None),
+                                    (requests.HTTPError(), 1, None),
+                                    (requests.ConnectionError(), 1, [0, 99.5])):
+            feed = sources.Feed('pwc', 100)
+            try:
+                with patch.object(feed.session, 'request', side_effect=error) as request, \
+                        patch.object(sources.time, 'monotonic', side_effect=clock, return_value=0), \
+                        patch.object(sources.time, 'sleep') as sleep:
+                    with self.assertRaises(type(error)):
+                        feed.request('/jobs')
+                self.assertEqual(request.call_count, calls)
+                self.assertEqual(sleep.call_count, calls - 1)
+            finally:
+                feed.close()
+
+    def test_approved_observations_continue_after_count_changes_without_claiming_complete(self):
+        def payload(total, identifier):
+            return dict(items=[dict(TotalJobsCount=total, requisitionList=[dict(Id=identifier, Title='Analyst')])])
+        pages = [payload(2, '1'), payload(3, '2'), payload(3, '3')]
+        coverage = {}
+        with patch.object(sources.Feed, 'json', side_effect=pages):
+            rows = sources.fetch('jpmorgan', coverage=coverage)
+        self.assertEqual([r['external_id'] for r in rows], ['1', '2', '3'])
+        self.assertFalse(coverage['complete'])
+        with patch.object(sources.Feed, 'json', side_effect=pages):
+            with self.assertRaisesRegex(ValueError, 'count changed'):
+                sources.fetch('jpmorgan', require_complete=True)
+
+    def test_observed_duplicate_rows_report_incomplete_coverage(self):
+        item = dict(title='Analyst', externalPath='/job/India/A_1', locationsText='India')
+        coverage = {}
+        with patch.object(sources.Feed, 'json', return_value=dict(total=2, jobPostings=[item, item])):
+            rows = sources.fetch('hotstar', coverage=coverage)
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(coverage['complete'])
+
+    def test_oracle_deleted_records_are_not_jobs_and_offsets_use_source_positions(self):
+        items = [dict(Id=str(i), Title='Analyst') for i in range(1, 100)]
+        items.append(dict(Id='210260948_300015306781955_ORA_DELETED', Title='Removed'))
+        pages = [dict(items=[dict(TotalJobsCount=101, requisitionList=items)]),
+                 dict(items=[dict(TotalJobsCount=101, requisitionList=[dict(Id='100', Title='Analyst')])])]
+        coverage = {}
+        with patch.object(sources.Feed, 'json', side_effect=pages) as request:
+            rows = sources.fetch('jpmorgan', coverage=coverage)
+        self.assertEqual(len(rows), 100)
+        self.assertTrue(all(row['external_id'].isdigit() for row in rows))
+        self.assertIn('offset=100', request.call_args.kwargs['params']['finder'])
+        self.assertFalse(coverage['complete'])
+        with patch.object(sources.Feed, 'json', side_effect=pages):
+            with self.assertRaisesRegex(ValueError, 'unavailable source records'):
+                sources.fetch('jpmorgan', require_complete=True)
+
+    def test_pwc_confirmed_unpublished_slot_advances_source_offset(self):
+        first = dict(title='Engineer', externalPath='/job/India/A_1', locationsText='India')
+        second = dict(title='Analyst', externalPath='/job/India/B_2', locationsText='India')
+        hole = dict(bulletFields=['123456WD'])
+        sitemap = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                   '<url><loc>https://pwc.wd3.myworkdayjobs.com/Global_Experienced_Careersnull</loc></url>'
+                   '<url><loc>https://pwc.wd3.myworkdayjobs.com/Global_Experienced_Careers/job/India/A_1</loc></url>'
+                   '<url><loc>https://pwc.wd3.myworkdayjobs.com/Global_Experienced_Careers/job/India/B_2</loc></url></urlset>')
+        pages = [dict(total=3, jobPostings=[first, hole]), dict(total=0, jobPostings=[second])]
+        with patch.object(sources.Feed, 'json', side_effect=pages) as request, \
+                patch.object(sources.Feed, 'request', return_value=sitemap), \
+                self.assertLogs('backend.career_sources', level='WARNING'):
+            rows = sources.fetch('pwc', require_complete=True)
+        self.assertEqual([r['external_id'] for r in rows], ['1', '2'])
+        self.assertEqual([c.kwargs['data']['offset'] for c in request.call_args_list], [0, 2])
+        for invalid in ('<broken', '<urlset/>', sitemap.replace('Careersnull', 'Careers/job/other')):
+            with patch.object(sources.Feed, 'json', return_value=pages[0]), \
+                    patch.object(sources.Feed, 'request', return_value=invalid):
+                with self.assertRaises(ValueError):
+                    sources.fetch('pwc', require_complete=True)
+        with patch.object(sources.Feed, 'json', side_effect=[pages[0], dict(total=3, jobPostings=[])]), \
+                patch.object(sources.Feed, 'request', return_value=sitemap):
+            with self.assertRaisesRegex(ValueError, 'ended before'):
+                sources.fetch('pwc', require_complete=True)
+        coverage = {}
+        changing = [pages[0], dict(total=4, jobPostings=[second]),
+                    dict(total=4, jobPostings=[dict(second, externalPath='/job/India/C_3')])]
+        with patch.object(sources.Feed, 'json', side_effect=changing), \
+                patch.object(sources.Feed, 'request', return_value=sitemap):
+            rows = sources.fetch('pwc', coverage=coverage)
+        self.assertEqual([r['external_id'] for r in rows], ['1', '2', '3'])
+        self.assertFalse(coverage['complete'])
+
     def test_automattic_reads_official_embedded_jobs_and_full_descriptions(self):
         item = dict(id=123, type='job', slug='software-engineer', title='Software Engineer',
                     href='https://automattic.com/work-with-us/job/software-engineer/',

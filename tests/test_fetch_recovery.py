@@ -60,6 +60,48 @@ class RecoveryTests(unittest.TestCase):
         with closing(recovery.connect(self.path)) as conn:
             return dict(conn.execute('SELECT * FROM feeds').fetchone())
 
+    def setup_reconciliation_source(self):
+        self.setup_recovery()
+        self.conn.execute("UPDATE companies SET career_source=NULL WHERE career_source='wipro'")
+        self.conn.execute("UPDATE companies SET career_source='wipro' WHERE id=?", (self.company['id'],))
+        self.conn.commit()
+        self.company = next(c for c in self.call('companies').json['companies'] if c['id'] == self.company['id'])
+
+    def test_partial_observations_save_jobs_without_completing_coverage(self):
+        self.setup_reconciliation_source()
+        original_active = self.conn.execute('SELECT count(*) FROM jobs WHERE is_active=1').fetchone()[0]
+        def fetch(source, deadline, *, coverage):
+            coverage['complete'] = False
+            return self.jobs
+        with patch.object(recovery.career_sources, 'fetch', side_effect=fetch) as downloaded, \
+                patch.object(worker, 'report_health') as health:
+            self.run_round()
+            self.run_round(1059)
+        downloaded.assert_called_once()
+        state = self.state()
+        self.assertEqual((state['status'], state['error'], state['job_count'], state['due']),
+                         ('pending', 'coverage_incomplete', 1, 2800))
+        self.assertIsNone(state['last_success'])
+        self.assertIsNone(state['payload'])
+        self.assertEqual(self.conn.execute('SELECT count(*) FROM jobs WHERE is_active=1').fetchone()[0], original_active + 1)
+        self.assertTrue(any(call.kwargs.get('error_code') == 'coverage_incomplete' for call in health.call_args_list))
+        self.assertFalse(any(len(call.args) > 2 and call.args[2] == 'success' for call in health.call_args_list))
+
+    def test_partial_observation_timeout_reconciles_without_reposting_or_refetching(self):
+        self.setup_reconciliation_source()
+        self.timeout_after_commit = True
+        def fetch(source, deadline, *, coverage):
+            coverage['complete'] = False
+            return self.jobs
+        with patch.object(recovery.career_sources, 'fetch', side_effect=fetch) as downloaded:
+            self.run_round()
+            self.assertFalse(json.loads(self.state()['payload'])['complete'])
+            self.run_round(1060)
+        downloaded.assert_called_once()
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.state()['error'], 'coverage_incomplete')
+        self.assertEqual(self.state()['status'], 'pending')
+
     def test_committed_timeout_reconciles_after_restart_without_refetch_or_repost(self):
         self.setup_recovery()
         self.timeout_after_commit = True

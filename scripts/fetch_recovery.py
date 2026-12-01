@@ -20,6 +20,7 @@ STATE_PATH = Path(__file__).resolve().parents[1] / 'data' / 'feed_recovery.db'
 REFRESH_SECONDS = 30 * 60
 MAX_FEED_BYTES = 64 * 1024 * 1024
 MAX_SPOOL_BYTES = 512 * 1024 * 1024
+ADDITIVE_RECONCILIATION_SOURCES = frozenset(('wipro', 'jpmorgan', 'pwc'))
 
 
 def encode(value):
@@ -87,14 +88,17 @@ def attempt(conn, client, row, deadline, stop):
     if payload is None:
         current = receipt(client, company_id)
         previous = current['token'] if current else None
-        # Partial observed pages remain valid elsewhere, but cannot prove this cycle complete.
         source = company.get('career_source')
-        jobs = (career_sources.fetch(source, deadline - 120, require_complete=True) if source else
-                worker._download_company(company, deadline, stop))
+        coverage = {'complete': True}
+        if source in ADDITIVE_RECONCILIATION_SOURCES:
+            jobs = career_sources.fetch(source, deadline - 120, coverage=coverage)
+        else:
+            jobs = (career_sources.fetch(source, deadline - 120, require_complete=True) if source else
+                    worker._download_company(company, deadline, stop))
         mode = mode_for_source(source)
         jobs = deduplicate(jobs, mode)
         envelope = dict(company_id=company_id, fingerprint=company['fingerprint'], mode=mode)
-        endpoint = 'snapshot'
+        endpoint = 'observations' if source in ADDITIVE_RECONCILIATION_SOURCES else 'snapshot'
         # Reserve room for transfer identity before enforcing existing request limits.
         if mode == 'snapshot' and (len(jobs) > worker.MAX_JOBS or
                 len(json.dumps(dict(envelope, jobs=jobs), allow_nan=False).encode()) > worker.MAX_BODY_BYTES - 256):
@@ -102,7 +106,7 @@ def attempt(conn, client, row, deadline, stop):
             envelope['mode'] = mode
         batches = (list(observation_batches(envelope, jobs, worker.MAX_JOBS, worker.MAX_BODY_BYTES - 256))
                    if mode == 'observed' else [dict(envelope, jobs=jobs)])
-        payload = dict(endpoint=endpoint, batches=batches, count=len(jobs))
+        payload = dict(endpoint=endpoint, batches=batches, count=len(jobs), complete=coverage['complete'])
         serialized = encode(payload)
         size = len(serialized.encode())
         used = conn.execute('SELECT coalesce(sum(length(cast(payload AS BLOB))),0) FROM feeds').fetchone()[0]
@@ -136,12 +140,20 @@ def attempt(conn, client, row, deadline, stop):
                          (index + 1, previous, company_id))
         pending = None
     now = time.time()
+    complete = payload.get('complete', True)
     with conn:
-        conn.execute("UPDATE feeds SET status='saved',attempts=0,due=?,payload=NULL,request=NULL,"
-                     "batch_index=0,last_success=?,job_count=?,error='' WHERE company_id=?",
-                     (now + REFRESH_SECONDS, now, payload['count'], company_id))
-    worker.report_health(client, 'fetch', 'success', company_id, payload['count'])
-    logger.info('Verified feed save: company_id=%s jobs=%s', company_id, payload['count'])
+        conn.execute("UPDATE feeds SET status=?,attempts=0,due=?,payload=NULL,request=NULL,"
+                     "batch_index=0,last_success=?,job_count=?,error=? WHERE company_id=?",
+                     ('saved' if complete else 'pending', now + REFRESH_SECONDS,
+                      now if complete else row['last_success'], payload['count'],
+                      '' if complete else 'coverage_incomplete', company_id))
+    worker.report_health(client, 'fetch', 'success' if complete else 'failed', company_id, payload['count'],
+                         error_code='' if complete else 'coverage_incomplete')
+    if complete:
+        logger.info('Verified feed save: company_id=%s jobs=%s', company_id, payload['count'])
+    else:
+        logger.warning('Validated observations saved; coverage incomplete: company_id=%s jobs=%s',
+                       company_id, payload['count'])
 
 
 def run_round(client, deadline, stop, *, path=STATE_PATH):
