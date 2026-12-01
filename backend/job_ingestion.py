@@ -11,7 +11,7 @@ def mode_for_source(source):
     if source not in SOURCES or SOURCES[source][1] == 'blocked':
         raise ValueError('Unsupported career source')
     return 'snapshot' if SOURCES[source][1] in (
-        'morgan', 'sitemap', 'greenhouse', 'ashby', 'lever', 'workable', 'pinpoint') else 'observed'
+        'morgan', 'sitemap', 'greenhouse', 'ashby', 'lever', 'workable', 'pinpoint', 'automattic') else 'observed'
 
 
 def deduplicate(jobs, mode):

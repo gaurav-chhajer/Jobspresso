@@ -23,6 +23,17 @@ class SaasSourceTests(unittest.TestCase):
                 # Lever arrays, custom career pages and iCIMS details have
                 # their own format fixtures; this loop verifies full snapshots.
                 continue
+            if kind == 'automattic':
+                item = dict(id=123, type='job', slug='engineer', title='Engineer',
+                            href='https://automattic.com/work-with-us/job/engineer/',
+                            content='&lt;p&gt;Python FINAL REQUIREMENT&lt;/p&gt;')
+                with patch.object(sources.Feed, 'request', return_value='const ghJobsData = ' + json.dumps([item])) as request:
+                    rows = sources.fetch(key)
+                request.assert_called_once_with('/work-with-us/jobs/')
+                self.assertEqual(mode_for_source(key), 'snapshot')
+                self.assertIn('FINAL REQUIREMENT', pipeline.extract_job_description(
+                    dict(rows[0], raw_json=json.dumps(rows[0]['raw_json']))))
+                continue
             payload = self.payload(key if kind in ('workable', 'pinpoint') else
                                    'airbnb' if kind == 'greenhouse' else 'notion')
             with self.subTest(key=key), patch.object(sources.Feed, 'json', return_value=payload) as request:

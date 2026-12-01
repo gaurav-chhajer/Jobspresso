@@ -73,7 +73,8 @@ def deploy(sha):
 
         def call(method, endpoint, stage, **kwargs):
             try:
-                response = session.request(method, legacy.API + endpoint, timeout=(10, 30),
+                timeout = (90, 90) if stage == 'release_upload' else (10, 30)
+                response = session.request(method, legacy.API + endpoint, timeout=timeout,
                                            allow_redirects=False, stream=True, **kwargs)
             except requests.RequestException as error:
                 logger.warning('Hosted API request failed: stage=%s error=%s cause=%s',

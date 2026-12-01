@@ -10,6 +10,26 @@ from backend import career_sources as sources
 
 
 class CareerSourceTests(unittest.TestCase):
+    def test_automattic_reads_official_embedded_jobs_and_full_descriptions(self):
+        item = dict(id=123, type='job', slug='software-engineer', title='Software Engineer',
+                    href='https://automattic.com/work-with-us/job/software-engineer/',
+                    content='&lt;p&gt;Full engineering requirements.&lt;/p&gt;')
+        text = '<script>const ghJobsData = ' + json.dumps([item]) + ';</script>'
+        with patch.object(sources.Feed, 'request', return_value=text) as request:
+            rows = sources.fetch('automattic', require_complete=True)
+        request.assert_called_once_with('/work-with-us/jobs/')
+        self.assertEqual(rows[0]['external_id'], '123')
+        self.assertEqual(rows[0]['raw_json']['descriptionHtml'], '<p>Full engineering requirements.</p>')
+        for items in ([item, item], [dict(item, id=True)], [dict(item, type='other')],
+                      [dict(item, href='https://evil.test/job')], [dict(item, content='')], {}):
+            with self.subTest(items=items), patch.object(sources.Feed, 'request',
+                    return_value='<script>const ghJobsData = ' + json.dumps(items) + ';</script>'):
+                with self.assertRaises(ValueError):
+                    sources.fetch('automattic', require_complete=True)
+        with patch.object(sources.Feed, 'request', return_value='<html>No job data</html>'):
+            with self.assertRaises(ValueError):
+                sources.fetch('automattic', require_complete=True)
+
     def test_verified_employer_feeds_return_complete_job_descriptions(self):
         expected = {
             'apryse': ('lever', 'apryse'),

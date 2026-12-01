@@ -96,7 +96,7 @@ SOURCES = {
     'deel': ('Deel', 'deel', 'https://www.deel.com'),
     'elastic': ('Elastic', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'zapier': ('Zapier', 'ashby', 'https://api.ashbyhq.com'),
-    'automattic': ('Automattic', 'greenhouse', 'https://boards-api.greenhouse.io'),
+    'automattic': ('Automattic', 'automattic', 'https://automattic.com'),
     'shopify': ('Shopify', 'shopify', 'https://www.shopify.com'),
     'github': ('GitHub', 'jibe', 'https://www.github.careers'),
     'drivetrain': ('Drivetrain', 'lever_paged', 'https://api.lever.co'),
@@ -499,6 +499,30 @@ def _listings(feed, rows=None):
     rows = [] if rows is None else rows
     expected = None
     slug = BOARD_SLUGS.get(key, key)
+    if kind == 'automattic':
+        text = feed.request('/work-with-us/jobs/')
+        markers = list(re.finditer(r'\bconst ghJobsData\s*=\s*', text))
+        if len(markers) != 1:
+            raise ValueError('Automattic official job data is missing or ambiguous')
+        items = json.JSONDecoder().raw_decode(text[markers[0].end():])[0]
+        if not isinstance(items, list) or len(items) > MAX_LISTINGS:
+            raise ValueError('Automattic official job data is invalid')
+        seen = set()
+        for item in items:
+            if (not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] <= 0 or
+                    item['id'] in seen or item.get('type') != 'job'):
+                raise ValueError('Automattic job identity is invalid or repeated')
+            path = item.get('slug')
+            if (not isinstance(path, str) or not re.fullmatch(r'[a-z0-9-]+', path) or
+                    item.get('href') != origin + '/work-with-us/job/' + path + '/'):
+                raise ValueError('Automattic job URL does not match its identity')
+            description = item.get('content')
+            if not isinstance(description, str) or not description.strip():
+                raise ValueError('Automattic full description is missing')
+            rows.append(job(key, item['id'], item.get('title'), None, item['href'],
+                            version=description, description=unescape(description)))
+            seen.add(item['id'])
+        return rows
     if kind == 'yc':
         from backend.yc_career_source import listings
         return listings(feed, rows)
