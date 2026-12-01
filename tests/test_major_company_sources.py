@@ -90,7 +90,7 @@ class MajorCompanySourceTests(unittest.TestCase):
         with patch.object(sources.Feed, 'request', side_effect=pages) as request:
             jobs = sources.fetch('google')
         self.assertEqual(len(jobs), 2)
-        self.assertEqual(request.call_args.kwargs['params'], dict(page=2))
+        self.assertEqual(request.call_args.kwargs['params'], dict(page=2, sort_by='date'))
         candidate = self.candidate('google', '123', jobs[0]['url'])
         candidate['location'] = 'Bengaluru, India'
         with patch.object(sources.Feed, 'request', return_value=google_detail()):

@@ -20,7 +20,7 @@ RUN = 'b' * 32
 
 
 class ReleaseTests(unittest.TestCase):
-    def test_cleanup_preserves_active_pending_two_recent_and_shared_data(self):
+    def test_cleanup_preserves_active_pending_and_shared_data(self):
         with tempfile.TemporaryDirectory(dir='tests') as directory:
             root = Path(directory).resolve()
             releases = root / '.releases'
@@ -37,7 +37,7 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(release, 'ROOT', root), patch.object(release, 'RELEASES', releases):
                 release._release_cleanup('a' * 40, 'b' * 40)
             self.assertEqual({entry.name for entry in releases.iterdir()},
-                             {letter * 40 for letter in 'abef'} | {'unknown.staging'})
+                             {letter * 40 for letter in 'ab'} | {'unknown.staging'})
             self.assertEqual((data / 'jobs.db').read_bytes(), b'protected')
 
     def test_cleanup_without_active_revision_preserves_everything(self):

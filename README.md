@@ -1083,8 +1083,10 @@ data to GitHub. Windows environment variables do not transfer to the server.
 
    Console-free release activation automatically logs a cleanup preview and removes
    obsolete revision directories before extraction, under the pipeline lock. It keeps
-   the active revision, two most recently modified other revisions, and any pending
-   revision. Staging directories, database backups, resumes, and shared data are
+   the active revision and any pending revision. Successful activation therefore
+   leaves the new active revision and its immediate predecessor for rollback;
+   the next deployment removes older inactive code before extracting its replacement.
+   Staging directories, database backups, resumes, and shared data are
    preserved. Cleanup errors stop activation; no cleanup runs without an established
    active revision. This policy takes effect when the updated release loader is deployed.
 
@@ -1745,11 +1747,26 @@ Feed uploads allow 30 seconds for connection/upload socket operations and 90
 seconds for response reads, accommodating large batches on slower connections.
 Large feeds retain the existing additive ingestion policy; unseen jobs are not
 closed by individual batches. Incomplete or repeated pagination stays pending.
-Wipro, JPMorgan, PwC and Bank of America additionally transfer validated additive observations even
+Wipro, JPMorgan, PwC, Bank of America and Salesforce transfer validated additive observations even
 when coverage is incomplete. Their receipt-verified jobs are retained, but the
 company remains pending with `coverage_incomplete`, retries after 30 minutes,
 and does not advance its last complete-fetch timestamp. Oracle's explicit
 `ORA_DELETED` records are withheld; paging advances by source positions.
+Google pagination uses the official date ordering because default relevance
+ordering repeats job IDs between pages. Salesforce inventories use the official
+job-category partitions when there is more than one page: category counts must
+sum to the global total, every category must return distinct jobs, and the final
+global total and distinct union must agree for complete coverage. A category with
+repeated IDs gets one bounded reconciliation pass. Salesforce's approved additive
+mode retains validated observations when inventories change or a nameless
+`JR` listing has no public title or URL; conflicting observations are withheld,
+and these runs remain explicitly incomplete. Strict callers reject those runs.
+Read-only source requests recover from HTTP 429/502/503/504 in at most three attempts
+within the fetch deadline, respecting valid `Retry-After` cooldowns. Permanent
+HTTP errors, certificate errors and malformed job data remain failures.
+Discovery-only company rows are labeled as web discovery, not missing or failed
+direct feeds. They are excluded from direct-feed attention counts and board checks;
+their discovered jobs and last-seen timestamps remain visible.
 PwC and Bank of America's nameless Workday slots are excluded only when the official sitemap
 independently confirms the same number of unavailable (`null`) URLs. Pagination
 still counts those source slots, and unexpected omissions or changed counts fail.

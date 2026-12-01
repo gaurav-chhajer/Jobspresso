@@ -178,7 +178,7 @@ class RecoveryTests(unittest.TestCase):
         self.company = dict(self.company, career_source='salesforce')
         with patch.object(recovery.career_sources, 'fetch', side_effect=ValueError()) as fetch:
             self.run_round()
-        fetch.assert_called_once_with('salesforce', 9880, require_complete=True)
+        fetch.assert_called_once_with('salesforce', 9880, coverage={'complete': True})
         self.assertEqual(self.state()['status'], 'pending')
         self.assertEqual(self.posts, [])
 

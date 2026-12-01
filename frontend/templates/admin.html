@@ -64,6 +64,7 @@
     {% set h = worker_health.get(('fetch', c.id)) %}
     {% set st = (h.display_state|string|lower) if h else '' %}
     {% if not c.active %}{% set health = 'off' %}
+    {% elif c.discovery_only %}{% set health = 'off' %}
     {% elif h and (h.error_code or 'fail' in st or 'error' in st or 'stale' in st) %}{% set health = 'bad' %}
     {% elif c.unavailable or not h %}{% set health = 'warn' %}
     {% elif 'run' in st %}{% set health = 'run' %}
@@ -72,18 +73,24 @@
       <td data-label="Company"><b class="co-name">{{ c.name }}</b><small class="co-src">{{ c.career_source or c.ats_type|title }}</small>{% if c.discovery_only %}<span class="badge">Discovery only</span>{% endif %}</td>
       <td data-label="Status"><span class="pill2 {{ 'on' if c.active else 'off' }}">{{ 'Active' if c.active else 'Inactive' }}</span></td>
       <td data-label="Fetch health">
-        <span class="hstate {{ health }}"><span class="dot {{ health }}" aria-hidden="true"></span>{% if health=='off' %}Not fetching{% elif c.unavailable %}Unavailable / unverified{% elif h %}{{ h.display_state }}{% else %}Not reported{% endif %}</span>
-        <small>{% if h and h.last_success_at %}Last saved {{ h.last_success_at|admin_time }}{% elif h %}Never saved{% elif health!='off' %}No fetch report yet{% endif %}{% if h and h.error_code %} · <span class="co-err">{{ h.error_code }}</span>{% endif %}</small></td>
+        <span class="hstate {{ health }}"><span class="dot {{ health }}" aria-hidden="true"></span>{% if not c.active %}Not fetching{% elif c.discovery_only %}Web discovery{% elif c.unavailable %}Unavailable / unverified{% elif h %}{{ h.display_state }}{% else %}Not reported{% endif %}</span>
+        {% if c.discovery_only %}<small>No scheduled direct feed.</small>{% else %}
+        <small>{% if h and h.last_success_at %}Last saved {{ h.last_success_at|admin_time }}{% elif h %}Never saved{% elif health!='off' %}No fetch report yet{% endif %}{% if h and h.error_code %} · <span class="co-err">{{ h.error_code }}</span>{% endif %}</small>
+        {% endif %}</td>
       <td class="num" data-label="Active jobs">{{ c.openings }}<small>{% if c.last_seen %}Seen {{ c.last_seen|admin_time }}{% else %}Last seen unavailable{% endif %}</small></td>
       <td class="num" data-label="Subscribers">{{ c.subscribers }}</td>
       <td class="co-act"><button class="btn ghost sbtn" type="button" data-open-dialog="company-{{ c.id }}">Manage</button>
         <dialog class="admin-drawer co-drawer" id="company-{{ c.id }}" aria-labelledby="company-{{ c.id }}-t">
           <div class="dialog-heading"><div><h2 id="company-{{ c.id }}-t">{{ c.name }}</h2><p class="sub">{{ c.career_source or c.ats_type|title }} · {{ 'Active' if c.active else 'Inactive' }}{% if c.discovery_only %} · Discovery only{% endif %}</p></div><button class="btn ghost" type="button" data-close-dialog>Close</button></div>
           <section class="co-sec"><h3>Latest fetch</h3>
+            {% if c.discovery_only %}<p class="sub">Jobs come from web discovery. This company has no scheduled direct-feed fetch.</p>{% else %}
             {% if h %}<dl class="co-dl"><dt>State</dt><dd>{{ h.display_state }}</dd><dt>Last attempt</dt><dd>{{ h.updated_at|admin_time }}</dd><dt>Last complete fetch</dt><dd>{{ h.last_success_at|admin_time if h.last_success_at else 'Never reported' }}</dd><dt>Jobs in fetch</dt><dd>{{ h.job_count }}</dd>{% if h.error_code %}<dt>Error</dt><dd class="co-err">{{ h.error_code }}</dd>{% endif %}</dl>{% else %}<p class="sub">No fetch has been reported for this company.</p>{% endif %}
+            {% endif %}
             {% if c.unavailable %}<p class="warnbox">Known unavailable / unverified source. Run a board check before relying on its jobs.</p>{% endif %}</section>
           <section class="co-sec"><h3>Check board</h3>
-            <form method="post" action="{{ url_for('admin.company_check',company_id=c.id) }}" class="page-form">{{ csrf() }}<label><input type="checkbox" name="confirm_check" value="yes" required> Run a real read-only source request</label><button class="btn sbtn">Check board</button></form></section>
+            {% if c.discovery_only %}<p class="sub">No direct board is configured.</p>{% else %}
+            <form method="post" action="{{ url_for('admin.company_check',company_id=c.id) }}" class="page-form">{{ csrf() }}<label><input type="checkbox" name="confirm_check" value="yes" required> Run a real read-only source request</label><button class="btn sbtn">Check board</button></form>
+            {% endif %}</section>
           <section class="co-sec"><h3>Edit company</h3>{{ company_form(c) }}</section>
         </dialog></td>
     </tr>

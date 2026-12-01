@@ -10,6 +10,103 @@ from backend import career_sources as sources
 
 
 class CareerSourceTests(unittest.TestCase):
+    def test_salesforce_categories_reconcile_unique_jobs_and_global_count(self):
+        def posting(identifier):
+            return dict(title='Engineer', externalPath='/job/India/Engineer_' + str(identifier))
+        first = dict(total=22, jobPostings=[posting(1)], facets=[dict(
+            facetParameter='jobFamilyGroup', values=[dict(id='engineering', count=11), dict(id='sales', count=11)])])
+        pages = [first, dict(total=11, jobPostings=[posting(i) for i in range(1, 12)]),
+                 dict(total=11, jobPostings=[posting(i) for i in range(12, 23)]), dict(total=22)]
+        with patch.object(sources.Feed, 'json', side_effect=pages) as request:
+            jobs = sources.fetch('salesforce', require_complete=True)
+        self.assertEqual(len(jobs), 22)
+        self.assertEqual([call.kwargs['data']['appliedFacets'] for call in request.call_args_list],
+                         [{}, {'jobFamilyGroup': ['engineering']}, {'jobFamilyGroup': ['sales']}, {}])
+        repeated = json.loads(json.dumps(pages[1]))
+        repeated['jobPostings'][0] = posting(2)
+        with patch.object(sources.Feed, 'json', side_effect=[first, repeated, pages[1], pages[2], pages[3]]):
+            self.assertEqual(len(sources.fetch('salesforce', require_complete=True)), 22)
+        nameless = json.loads(json.dumps(pages[1]))
+        nameless['jobPostings'][0] = {'bulletFields': ['JR368617']}
+        coverage = {}
+        with patch.object(sources.Feed, 'json', side_effect=[first, nameless, nameless, pages[2], pages[3]]):
+            jobs = sources.fetch('salesforce', coverage=coverage)
+        self.assertEqual(len(jobs), 21)
+        self.assertEqual(coverage, {'complete': False})
+        self.assertIn('22', {job['external_id'] for job in jobs})
+        with patch.object(sources.Feed, 'json', side_effect=[first, nameless]):
+            with self.assertRaises(ValueError):
+                sources.fetch('salesforce', require_complete=True)
+        for invalid in ('missing_category', 'overlap', 'duplicate', 'changed_total', 'bad_counts'):
+            altered = json.loads(json.dumps(pages))
+            if invalid == 'missing_category':
+                altered[0]['facets'] = []
+            elif invalid == 'overlap':
+                altered[2]['jobPostings'][0] = posting(1)
+            elif invalid == 'duplicate':
+                altered[1]['jobPostings'][0] = posting(2)
+            elif invalid == 'changed_total':
+                altered[3]['total'] = 23
+            else:
+                altered[0]['facets'][0]['values'][0]['count'] = 12
+            with self.subTest(invalid=invalid), patch.object(sources.Feed, 'json', side_effect=altered):
+                with self.assertRaises(ValueError):
+                    sources.fetch('salesforce', require_complete=True)
+
+    def test_source_transient_http_recovery_respects_cooldown_and_deadline(self):
+        for status, retry, expected in ((429, '12', 12), (503, 'invalid private header', 5),
+                                         (502, 'Thu, 01 Jan 1970 00:00:20 GMT', 20)):
+            rejected = requests.Response()
+            rejected.status_code = status
+            rejected.headers['Retry-After'] = retry
+            error = requests.HTTPError(response=rejected)
+            feed = sources.Feed('netflix', 100)
+            try:
+                with patch.object(feed, '_request_once', side_effect=[error, '{}']) as request, \
+                        patch.object(sources.time, 'monotonic', return_value=0), \
+                        patch.object(sources.time, 'time', return_value=0), \
+                        patch.object(sources.time, 'sleep') as sleep:
+                    self.assertEqual(feed.request('/api/apply/v2/jobs'), '{}')
+                self.assertEqual(request.call_count, 2)
+                sleep.assert_called_once_with(expected)
+                rejected.headers['Retry-After'] = '1000'
+                with patch.object(feed, '_request_once', side_effect=error) as request, \
+                        patch.object(sources.time, 'monotonic', return_value=0), \
+                        patch.object(sources.time, 'sleep') as sleep:
+                    with self.assertRaises(requests.HTTPError):
+                        feed.request('/api/apply/v2/jobs')
+                request.assert_called_once()
+                sleep.assert_not_called()
+            finally:
+                feed.close()
+
+    def test_source_http_recovery_is_bounded_and_preserves_permanent_rejections(self):
+        for status, attempts in ((429, 3), (503, 3), (403, 1), (404, 1)):
+            response = requests.Response()
+            response.status_code = status
+            feed = sources.Feed('netflix', 100)
+            try:
+                with patch.object(feed, '_request_once', side_effect=requests.HTTPError(response=response)) as request, \
+                        patch.object(sources.time, 'monotonic', return_value=0), \
+                        patch.object(sources.time, 'sleep') as sleep:
+                    with self.assertRaises(requests.HTTPError):
+                        feed.request('/api/apply/v2/jobs')
+                self.assertEqual(request.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
+            finally:
+                feed.close()
+
+    def test_google_uses_official_date_order_for_every_page(self):
+        def page(identifier):
+            return ('<span class="SWhIm">2</span> jobs matched'
+                    '<li class="lLd3Je"><h3 class="QJPWVe">Software Engineer</h3>'
+                    '<a href="jobs/results/' + str(identifier) + '-software-engineer">Details</a></li>')
+        with patch.object(sources.Feed, 'request', side_effect=[page(101), page(102)]) as request:
+            rows = sources.fetch('google', require_complete=True)
+        self.assertEqual([r['external_id'] for r in rows], ['101', '102'])
+        self.assertEqual([call.kwargs['params'] for call in request.call_args_list],
+                         [dict(page=1, sort_by='date'), dict(page=2, sort_by='date')])
+
     def test_bofa_unavailable_slots_require_matching_official_sitemap_evidence(self):
         payload = dict(total=3, jobPostings=[dict(bulletFields=['26044027']),
                        dict(title='Analyst', externalPath='/job/India/Analyst_26044028'),

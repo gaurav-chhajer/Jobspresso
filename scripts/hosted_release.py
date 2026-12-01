@@ -127,7 +127,8 @@ def _extract(request):
 def _release_cleanup(active_sha, pending_sha):
     """Preview then remove only obsolete revision directories under the release root.
 
-    Called under the pipeline lock before extraction to leave room for migrations.
+    Called under the pipeline lock before extraction to leave room for uploads
+    and migrations. The current active revision becomes the rollback after activation.
     Shared data and environment symlinks are unlinked, never traversed by rmtree.
     """
     if not RELEASES.is_dir():
@@ -149,8 +150,8 @@ def _release_cleanup(active_sha, pending_sha):
             raise ValueError('Too many release cleanup candidates')
     rollbacks = sorted((entry for entry in revisions if entry.name not in {active_sha, pending_sha}),
                        key=lambda entry: (entry.stat().st_mtime_ns, entry.name), reverse=True)
-    candidates = rollbacks[2:]
-    logger.info('Release cleanup preview: preserve active and two recent revisions; remove=%s',
+    candidates = rollbacks
+    logger.info('Release cleanup preview: preserve active and pending revisions; remove=%s',
                 [entry.name for entry in candidates])
     for entry in candidates:
         shutil.rmtree(entry)

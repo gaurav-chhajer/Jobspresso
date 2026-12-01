@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import time
+from email.utils import parsedate_to_datetime
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import quote, urljoin, urlsplit
@@ -237,7 +238,8 @@ class Feed:
         if urlsplit(url).scheme != 'https' or urlsplit(url).netloc not in hosts:
             raise ValueError('Career request must stay on its allowlisted host')
         # All Feed requests are read-only listings/searches or job details, including
-        # search POSTs. Never retry certificate failures, HTTP rejections or bad data.
+        # search POSTs. Never retry certificate failures, permanent HTTP rejections
+        # or bad data. Provider cooldowns must fit inside the same fetch deadline.
         for attempt in range(SOURCE_READ_ATTEMPTS):
             remaining = self.deadline - time.monotonic()
             if remaining < 1:
@@ -246,6 +248,27 @@ class Feed:
                 return self._request_once(url, data, params, remaining)
             except requests.exceptions.SSLError:
                 raise
+            except requests.HTTPError as error:
+                response = error.response
+                if response is None or response.status_code not in (429, 502, 503, 504):
+                    raise
+                delay = 5 * 2 ** attempt
+                retry = response.headers.get('Retry-After')
+                if isinstance(retry, str) and len(retry) <= 80:
+                    if re.fullmatch(r'[0-9]{1,8}', retry):
+                        delay = max(delay, int(retry))
+                    else:
+                        try:
+                            target = parsedate_to_datetime(retry)
+                            seconds = target.timestamp() - time.time() if target.tzinfo is not None else 0
+                        except (ValueError, TypeError, OverflowError, OSError):
+                            seconds = 0  # Invalid optional metadata cannot instruct a retry.
+                        delay = max(delay, seconds)
+                if attempt == SOURCE_READ_ATTEMPTS - 1 or self.deadline - time.monotonic() <= delay + 1:
+                    raise
+                logging.getLogger(__name__).warning('Career read temporarily unavailable: source=%s status=%s attempt=%s retry_seconds=%s',
+                                                   self.key, response.status_code, attempt + 1, delay)
+                time.sleep(delay)
             except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
                 delay = 2 ** attempt
                 if attempt == SOURCE_READ_ATTEMPTS - 1 or self.deadline - time.monotonic() <= delay + 1:
@@ -461,7 +484,7 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None):
     try:
         rows = []
         try:
-            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa') and not require_complete:
+            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce') and not require_complete:
                 _listings(feed, rows, allow_count_changes=True)
             else:
                 _listings(feed, rows)
@@ -529,7 +552,7 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None):
         feed.close()
 
 
-def _listings(feed, rows=None, *, allow_count_changes=False):
+def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None):
     key, kind, origin = feed.key, SOURCES[feed.key][1], feed.origin
     rows = [] if rows is None else rows
     expected = None
@@ -806,7 +829,7 @@ def _listings(feed, rows=None, *, allow_count_changes=False):
         if kind == 'workday':
             tenant, site = WORKDAY[key]
             path = f'/wday/cxs/{tenant}/{site}/jobs'
-            query = dict(appliedFacets={}, limit=20, offset=workday_offset, searchText='')
+            query = dict(appliedFacets=workday_facets or {}, limit=20, offset=workday_offset, searchText='')
             payload = feed.json(path, data=query)
             if key == 'salesforce' and isinstance(payload, dict) and 'jobPostings' not in payload:
                 # Workday intermittently omits the listings. Re-read the same
@@ -814,12 +837,69 @@ def _listings(feed, rows=None, *, allow_count_changes=False):
                 payload = feed.json(path, data=query)
             count, items = total(payload['total']), payload['jobPostings']
             feed.progress['advertised'] = count
+            if key == 'salesforce' and workday_facets is None and not workday_offset and count > 20:
+                # Salesforce's unfiltered ranking repeats IDs between pages.
+                # Its official, disjoint job categories provide smaller inventories;
+                # require every category and the final global count to reconcile.
+                facets = payload.get('facets')
+                if not isinstance(facets, list):
+                    raise ValueError('Salesforce category inventory is unavailable')
+                categories = [facet for facet in facets if isinstance(facet, dict) and
+                              facet.get('facetParameter') == 'jobFamilyGroup']
+                values = categories[0].get('values') if len(categories) == 1 else None
+                if (not isinstance(values, list) or not 1 <= len(values) <= MAX_PAGES or
+                        any(not isinstance(value, dict) or not isinstance(value.get('id'), str) or
+                            not re.fullmatch(r'[A-Za-z0-9_-]{1,150}', value['id']) or
+                            type(value.get('count')) is not int or not 0 <= value['count'] <= MAX_LISTINGS
+                            for value in values) or
+                        len({value['id'] for value in values}) != len(values) or
+                        sum(value['count'] for value in values) != count):
+                    raise ValueError('Salesforce category counts do not reconcile')
+                for value in values:
+                    from backend.job_ingestion import deduplicate
+                    category_rows = []
+                    for category_pass in range(2):
+                        observations = []
+                        _listings(feed, observations, allow_count_changes=allow_count_changes,
+                                  workday_facets={'jobFamilyGroup': [value['id']]})
+                        if len(observations) != value['count']:
+                            if not allow_count_changes:
+                                raise ValueError('Salesforce category count changed during fetching')
+                            feed.progress['coverage_incomplete'] = True
+                        category_rows = deduplicate(category_rows + observations,
+                                                    'observed' if allow_count_changes else 'snapshot')
+                        if len(category_rows) >= value['count']:
+                            break
+                        logging.getLogger(__name__).warning(
+                            'Salesforce category reconciliation: category=%s expected=%s distinct=%s pass=%s',
+                            value['id'], value['count'], len(category_rows), category_pass + 1)
+                    if len(category_rows) != value['count']:
+                        if not allow_count_changes:
+                            raise ValueError('Salesforce category coverage is incomplete')
+                        feed.progress['coverage_incomplete'] = True
+                    rows.extend(category_rows)
+                final = feed.json(path, data=query)
+                if (total(final['total']) != count or len(rows) != count or
+                        len({row['external_id'] for row in rows}) != count):
+                    if not allow_count_changes:
+                        raise ValueError('Salesforce category inventory changed during fetching')
+                    feed.progress['coverage_incomplete'] = True
+                if feed.progress.get('coverage_incomplete'):
+                    logging.getLogger(__name__).warning('Salesforce validated category observations retained without complete coverage')
+                return rows
             # Workday computes total only at offset zero. Subsequent pages
             # legitimately return total=0 alongside their jobPostings.
             if workday_offset and count == 0:
                 count = expected
             batch = []
             for item in items:
+                if (key == 'salesforce' and allow_count_changes and isinstance(item, dict) and
+                        set(item) == {'bulletFields'} and isinstance(item['bulletFields'], list) and
+                        len(item['bulletFields']) == 1 and isinstance(item['bulletFields'][0], str) and
+                        re.fullmatch(r'JR[0-9]{1,20}(?:-[0-9]{1,10})?', item['bulletFields'][0])):
+                    feed.progress['coverage_incomplete'] = True
+                    logging.getLogger(__name__).warning('Salesforce nameless public listing withheld: page=%s', page_number + 1)
+                    continue
                 if (key in ('pwc', 'bofa') and isinstance(item, dict) and set(item) == {'bulletFields'} and
                         isinstance(item['bulletFields'], list) and len(item['bulletFields']) == 1 and
                         isinstance(item['bulletFields'][0], str) and
@@ -848,6 +928,8 @@ def _listings(feed, rows=None, *, allow_count_changes=False):
                     logging.getLogger(__name__).warning('Workday unavailable public listing excluded: source=%s page=%s count=%s',
                                                        key, page_number + 1, pwc_placeholders)
                     continue
+                if not isinstance(item, dict) or 'externalPath' not in item or 'title' not in item:
+                    raise ValueError('Workday listing has no public identity')
                 path = item['externalPath']
                 if not isinstance(path, str) or not path.startswith('/job/') or '_' not in path:
                     raise ValueError('Workday job path is invalid')
@@ -858,7 +940,10 @@ def _listings(feed, rows=None, *, allow_count_changes=False):
                                  origin + '/en-US/' + site + path, employment=item.get('timeType')))
             workday_offset += len(items)
         elif kind == 'google':
-            text = feed.request('/about/careers/applications/jobs/results/', params=dict(page=page_number + 1))
+            # Default relevance ordering repeats jobs across result pages even
+            # when the advertised count is stable. Use the official date order.
+            text = feed.request('/about/careers/applications/jobs/results/',
+                                params=dict(page=page_number + 1, sort_by='date'))
             match = re.search(r'<span class="SWhIm">([\d,]+)</span>\s*jobs matched', text)
             if match is None:
                 raise ValueError('Google career result count is unavailable')

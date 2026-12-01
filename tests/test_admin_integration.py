@@ -52,10 +52,23 @@ class AdminIntegrationTests(unittest.TestCase):
         for page in (1, 2, 3):
             response = self.client.get('/admin/area/companies?q=CountCo&p=' + str(page))
             self.assertEqual(response.status_code, 200)
-            for key, count in (('all', 65), ('attention', 33), ('active', 33), ('inactive', 32), ('discovery', 22)):
+            for key, count in (('all', 65), ('attention', 22), ('active', 33), ('inactive', 32), ('discovery', 22)):
                 self.assertRegex(response.data, ('data-filter="%s"[^>]*>[^<]*<b>%d</b>' % (key, count)).encode())
         empty = self.client.get('/admin/area/companies?q=NoSuchCompany')
         self.assertIn(b'data-total="0"', empty.data)
+
+    def test_discovery_companies_are_not_failed_direct_feeds_or_checkable_boards(self):
+        company_id = self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only) VALUES('DiscoverySourceOnly','greenhouse','yc-employer-example',1,1)").lastrowid
+        self.conn.commit()
+        response = self.client.get('/admin/area/companies?q=DiscoverySourceOnly')
+        self.assertEqual(response.status_code, 200)
+        self.assertRegex(response.data, b'data-filter="attention"[^>]*>[^<]*<b>0</b>')
+        self.assertIn(b'data-attention="0"', response.data)
+        self.assertIn(b'No scheduled direct feed.', response.data)
+        self.assertNotIn(b'No fetch report yet', response.data)
+        with patch.object(pipeline, 'fetch_jobs_for_company') as fetch:
+            self.assertEqual(self.post('/admin/companies/' + str(company_id) + '/check', dict(confirm_check='yes')).status_code, 400)
+        fetch.assert_not_called()
 
     def second_user(self, admin_role=0):
         self.conn.execute("INSERT INTO users(id,name,email,resume_text) VALUES(2,'Student','admin-prefix@example.test','Private second resume')")

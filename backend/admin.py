@@ -202,7 +202,7 @@ def register_routes(app, connection, context, now, database, uploads):
                 counts['total'] += 1
                 counts['active' if company['active'] else 'inactive'] += 1
                 counts['discovery'] += bool(company['discovery_only'])
-                if company['active'] and (known_unavailable(company) or not health or health['error_code']
+                if company['active'] and not company['discovery_only'] and (known_unavailable(company) or not health or health['error_code']
                                           or any(value in state for value in ('fail', 'error', 'stale'))):
                     counts['attention'] += 1
             data['company_counts'] = counts
@@ -439,6 +439,8 @@ def register_routes(app, connection, context, now, database, uploads):
         company=conn.execute('SELECT * FROM companies WHERE id=?',(company_id,)).fetchone()
         if company is None:
             return 'Company not found.',404
+        if company['discovery_only']:
+            return 'This company uses web discovery and has no direct board to check.',400
         started=time.monotonic()
         with conn:
             audit(conn,g.user['id'],'check_board','company',company_id,now(),'requested; read-only external check')
