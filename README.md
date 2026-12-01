@@ -71,6 +71,7 @@ entry point explicitly loads a private `.env`; local module commands do not.
 Install the local requirements and prepare the pinned CPU embedding model once:
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1+cpu
 .\.venv\Scripts\python.exe -m pip install -r requirements-local.txt
 .\.venv\Scripts\python.exe -B -m scripts.prepare_similarity --download
 ```
@@ -526,6 +527,7 @@ JD embeddings are shared between users. Treat vectors as private data too.
 Prepare the CPU dependencies and pinned, public Apache-2.0 model on the PC:
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1+cpu
 .\.venv\Scripts\python.exe -m pip install -r requirements-local.txt
 .\.venv\Scripts\python.exe -B -m scripts.prepare_similarity --download
 ```

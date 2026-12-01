@@ -193,6 +193,14 @@ def _scoring_supervisor(writes, stop, ready, provider="groq"):
                 status = _score_loop(client, stop, ready, email_state, quota)
         except Exception as error:
             status = 1
+            if (provider == 'deterministic' and scorer is None and
+                    isinstance(error, OSError) and getattr(error, 'winerror', None) == 1114):
+                # A failed DLL initialization can leave native registrations behind.
+                # Retrying it in-process can abort Python and kill the independent fetcher.
+                logger.error('Local scoring startup failed: Windows DLL initialization error 1114; '
+                             'repair the native runtime before restarting scoring. Fetching continues.')
+                worker.report_health(client, 'score', 'failed', error_code='worker_error')
+                return 1
             logger.error("Scoring/email connection failed (%s); queued scoring will reconnect after %s seconds.",
                          type(error).__name__, SCORING_RECONNECT_SECONDS)
         finally:

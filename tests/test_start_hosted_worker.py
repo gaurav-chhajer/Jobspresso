@@ -16,6 +16,26 @@ from tests import test_cloud_worker, test_evaluation
 
 
 class ScoringRecoveryTests(unittest.TestCase):
+    def test_native_initialization_failure_does_not_retry_or_stop_fetching(self):
+        stop = threading.Event()
+        client = MagicMock()
+        failure = OSError('private runtime path')
+        failure.winerror = 1114
+        with patch.object(watch_hosted_jobs, '_QueuedClient', return_value=client), \
+                patch('backend.local_embeddings.LocalScorer', side_effect=failure) as scorer, \
+                patch.object(watch_hosted_jobs, '_score_loop') as score, \
+                patch.object(stop, 'wait') as wait, \
+                self.assertLogs(watch_hosted_jobs.logger, level='ERROR') as logs:
+            self.assertEqual(watch_hosted_jobs._scoring_supervisor(
+                threading.Lock(), stop, threading.Event(), provider='deterministic'), 1)
+        scorer.assert_called_once()
+        score.assert_not_called()
+        wait.assert_not_called()
+        client.close.assert_called_once()
+        self.assertFalse(stop.is_set())
+        self.assertNotIn('private', ' '.join(logs.output))
+        runner.report_health.assert_called_once_with(client, 'score', 'failed', error_code='worker_error')
+
     def test_email_checks_wait_one_hour_while_scoring_continues(self):
         stop, ready = threading.Event(), MagicMock()
         batches = []
