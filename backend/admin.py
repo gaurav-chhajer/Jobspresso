@@ -66,8 +66,12 @@ def user_action(conn, actor_id, user_id, action, now):
                 raise ValueError('The last active verified administrator is protected.')
         if action in ('disable', 'enable'):
             conn.execute('UPDATE users SET active=? WHERE id=?', (int(action == 'enable'), user_id))
+            if action == 'enable' and not target['active']:
+                matching_tasks.enqueue(conn, user_id, 'backlog', now)
         if action in ('promote', 'demote'):
             conn.execute('UPDATE accounts SET is_admin=? WHERE user_id=?', (int(action == 'promote'), user_id))
+            if target['is_admin'] != int(action == 'promote'):
+                matching_tasks.enqueue(conn, user_id, 'backlog', now)
         if action != 'unlock':
             conn.execute('UPDATE accounts SET session_version=session_version+1 WHERE user_id=?', (user_id,))
         else:
@@ -353,6 +357,8 @@ def register_routes(app, connection, context, now, database, uploads):
             if row is None:
                 return 'Posting not found.',404
             conn.execute('UPDATE jobs SET is_active=?,admin_closed=? WHERE id=?',(int(action=='reopen'),int(action=='close'),job_id))
+            if action == 'reopen':
+                matching_tasks.enqueue_company(conn, row['company_id'], now())
             audit(conn,g.user['id'],action+'_job','job',job_id,now())
         flash('Posting updated. Manual closures remain closed across source refreshes.')
         return destination('jobs')
@@ -411,6 +417,8 @@ def register_routes(app, connection, context, now, database, uploads):
                     if (ats,slug,source)!=(previous['ats_type'],previous['board_slug'],previous['career_source']):
                         raise ValueError('Create a new board to change its source identity; existing jobs retain their source.')
                     conn.execute('UPDATE companies SET name=?,active=?,discovery_only=? WHERE id=?',(name,active,discovery,cid))
+                    if active and not previous['active']:
+                        matching_tasks.enqueue_company(conn, cid, now())
                 else:
                     cid=conn.execute('INSERT INTO companies(name,ats_type,board_slug,career_source,active,discovery_only) VALUES(?,?,?,?,?,?)',
                         (name,ats,slug,source,active,discovery)).lastrowid

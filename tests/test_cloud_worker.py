@@ -30,6 +30,30 @@ def title_profile(titles=None):
 
 
 class CloudEndpointTests(unittest.TestCase):
+    def test_completed_queue_skips_scans_and_new_postings_reopen_work(self):
+        from backend import matching_tasks
+        with self.conn:
+            matching_tasks.enqueue(self.conn, 1, 'backlog', NOW)
+            self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+        with patch.object(pipeline, 'matching_work_batch') as scan:
+            self.assertEqual(self.call('work').json['items'], [])
+            scan.assert_not_called()
+        with self.conn:
+            matching_tasks.enqueue_company(self.conn, 1, NOW)
+        with patch.object(pipeline, 'matching_work_batch', return_value=[]) as scan:
+            self.call('work')
+            scan.assert_called_once()
+
+    def test_completed_queue_still_checks_a_missing_current_role_profile(self):
+        from backend import matching_tasks
+        with self.conn:
+            matching_tasks.enqueue(self.conn, 1, 'backlog', NOW)
+            self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+            self.conn.execute('DELETE FROM resume_role_titles WHERE user_id=1')
+        with patch.object(pipeline, 'matching_work_batch', return_value=[self.conn.execute('SELECT * FROM jobs LIMIT 1').fetchone()]) as scan:
+            self.assertIn('role_profile_required', self.call('work').json)
+            scan.assert_called_once()
+
     def setUp(self):
         telemetry = patch.object(runner, "report_health")
         telemetry.start()

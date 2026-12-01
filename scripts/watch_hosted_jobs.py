@@ -75,7 +75,7 @@ class _QueuedClient:
         if self.stop.is_set():
             raise RuntimeError("Queue worker is stopping")
         if data is None:
-            if path.partition('?')[0] not in ('companies', 'work'):
+            if path.partition('?')[0] not in ('companies', 'work', 'feed-receipt'):
                 return self.client.call(path)
             # These endpoints only read saved state. Never replay a POST or a provider call.
             for attempt in range(READ_ATTEMPTS):

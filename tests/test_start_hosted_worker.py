@@ -392,6 +392,19 @@ class QueuedWorkerTests(unittest.TestCase):
         self.assertFalse(ready.is_set())
         self.assertNotIn('private', '\n'.join(logs.output))
 
+    def test_feed_receipt_reads_recover_without_replaying_a_write(self):
+        stop = MagicMock()
+        stop.is_set.return_value = False
+        stop.wait.return_value = False
+        with patch.object(runner, 'HostedClient') as factory:
+            client = watch_hosted_jobs._QueuedClient(threading.Lock(), stop, threading.Event())
+        factory.return_value.call.side_effect = [requests.ConnectionError(), {'receipt': None}]
+        self.assertEqual(client.call('feed-receipt?company_id=1'), {'receipt': None})
+        self.assertEqual(factory.return_value.call.call_count, 2)
+        self.assertTrue(all(call.args == ('feed-receipt?company_id=1',)
+                            for call in factory.return_value.call.call_args_list))
+        stop.wait.assert_called_once_with(30)
+
     def test_read_recovery_exhaustion_propagates_without_unbounded_retries(self):
         stop = MagicMock()
         stop.is_set.return_value = False

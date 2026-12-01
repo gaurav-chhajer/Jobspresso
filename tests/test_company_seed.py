@@ -17,6 +17,22 @@ from scripts import seed_companies as importer
 
 
 class CompanySeedTests(unittest.TestCase):
+    def test_reactivated_seeded_company_queues_completed_matching(self):
+        from backend import matching_tasks
+        with closing(sqlite3.connect(':memory:')) as conn:
+            conn.executescript(SCHEMA)
+            apply_migrations(conn)
+            conn.execute("INSERT INTO users(id,name,email,resume_text) VALUES(1,'Example','example@test.invalid','Python')")
+            conn.execute("INSERT INTO accounts(user_id,password_hash,email_verified,created_at) VALUES(1,'test-only',1,'2026-10-01T00:00:00+00:00')")
+            with redirect_stdout(io.StringIO()):
+                seed_companies(conn)
+            matching_tasks.enqueue(conn, 1, 'backlog', datetime(2026, 12, 1, tzinfo=timezone.utc))
+            conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+            conn.execute("UPDATE companies SET active=0 WHERE career_source='cloudlinux'")
+            with redirect_stdout(io.StringIO()):
+                seed_companies(conn)
+            self.assertEqual(conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0], 'pending')
+
     def test_clari_migration_preserves_company_identity(self):
         with closing(sqlite3.connect(':memory:')) as conn:
             conn.executescript(SCHEMA)

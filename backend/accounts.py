@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from backend import pipeline_skeleton as pipeline
+from backend import matching_tasks, pipeline_skeleton as pipeline
 from backend.hosting import site_origin
 
 INVITE_LIFETIME_SECONDS = 48 * 60 * 60
@@ -411,6 +411,7 @@ def register_routes(app, connection, context, now, upload_dir):
                     if target is None:
                         raise ValueError('The code is invalid, expired, or already used.')
                     conn.execute('UPDATE accounts SET email_verified=1,session_version=session_version+1 WHERE user_id=?',(target[0],))
+                    matching_tasks.enqueue(conn, target[0], 'backlog', now())
                     conn.execute('DELETE FROM account_verifications WHERE user_id=?',(target[0],))
             except ValueError:
                 return render_template('verify_account.html', **dict(data,message='The code is invalid, expired, or already used.')),400

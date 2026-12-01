@@ -461,7 +461,7 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None):
     try:
         rows = []
         try:
-            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc') and not require_complete:
+            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa') and not require_complete:
                 _listings(feed, rows, allow_count_changes=True)
             else:
                 _listings(feed, rows)
@@ -820,10 +820,10 @@ def _listings(feed, rows=None, *, allow_count_changes=False):
                 count = expected
             batch = []
             for item in items:
-                if (key == 'pwc' and isinstance(item, dict) and set(item) == {'bulletFields'} and
+                if (key in ('pwc', 'bofa') and isinstance(item, dict) and set(item) == {'bulletFields'} and
                         isinstance(item['bulletFields'], list) and len(item['bulletFields']) == 1 and
                         isinstance(item['bulletFields'][0], str) and
-                        re.fullmatch(r'[0-9]{1,20}WD', item['bulletFields'][0])):
+                        re.fullmatch(r'[0-9]{1,20}WD' if key == 'pwc' else r'[0-9]{1,20}', item['bulletFields'][0])):
                     if item['bulletFields'][0] in pwc_placeholder_ids:
                         raise ValueError('PwC repeated an unavailable listing during pagination')
                     pwc_placeholder_ids.add(item['bulletFields'][0])
@@ -835,7 +835,9 @@ def _listings(feed, rows=None, *, allow_count_changes=False):
                         except ElementTree.ParseError as error:
                             raise ValueError('PwC official sitemap is invalid') from error
                         urls = [entry.text for entry in sitemap.iter() if entry.tag == '{http://www.sitemaps.org/schemas/sitemap/0.9}loc']
-                        pwc_placeholder_limit = urls.count(origin + '/' + site + 'null')
+                        pwc_placeholder_limit = sum(isinstance(url, str) and
+                                                    url.casefold() == (origin + '/' + site + 'null').casefold()
+                                                    for url in urls)
                         if not pwc_placeholder_limit or len(urls) != count and not allow_count_changes:
                             raise ValueError('PwC unavailable listing is not confirmed by its official sitemap')
                         if len(urls) != count:
@@ -843,8 +845,8 @@ def _listings(feed, rows=None, *, allow_count_changes=False):
                     pwc_placeholders += 1
                     if pwc_placeholders > pwc_placeholder_limit:
                         raise ValueError('PwC unavailable listing count exceeds official sitemap evidence')
-                    logging.getLogger(__name__).warning('PwC unavailable public listing excluded: page=%s count=%s',
-                                                       page_number + 1, pwc_placeholders)
+                    logging.getLogger(__name__).warning('Workday unavailable public listing excluded: source=%s page=%s count=%s',
+                                                       key, page_number + 1, pwc_placeholders)
                     continue
                 path = item['externalPath']
                 if not isinstance(path, str) or not path.startswith('/job/') or '_' not in path:

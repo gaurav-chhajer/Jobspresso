@@ -1184,6 +1184,12 @@ acknowledges empty tasks through an authenticated POST; the server rechecks task
 revision, resume/preferences, and current eligibility under its database write
 lock before completing the task. Deploy the server before restarting the updated
 PC worker. Older workers can still score but do not acknowledge empty tasks.
+With a current role profile, an acknowledged complete task avoids another full
+job scan. New postings, descriptions, resume or preference changes, subscriptions,
+verified or re-enabled accounts, role changes, re-enabled companies and reopened
+jobs queue matching again. Explicit company-scoped work still checks its jobs.
+Read-only feed receipt requests use the worker's bounded network recovery;
+uncertain uploads retain their original transfer identity for reconciliation.
 
 Administrators have a **Workflow monitor** navigation tab at
 `/admin/workflow-monitor`. The route requires an authenticated admin account and
@@ -1739,12 +1745,12 @@ Feed uploads allow 30 seconds for connection/upload socket operations and 90
 seconds for response reads, accommodating large batches on slower connections.
 Large feeds retain the existing additive ingestion policy; unseen jobs are not
 closed by individual batches. Incomplete or repeated pagination stays pending.
-Wipro, JPMorgan and PwC additionally transfer validated additive observations even
+Wipro, JPMorgan, PwC and Bank of America additionally transfer validated additive observations even
 when coverage is incomplete. Their receipt-verified jobs are retained, but the
 company remains pending with `coverage_incomplete`, retries after 30 minutes,
 and does not advance its last complete-fetch timestamp. Oracle's explicit
 `ORA_DELETED` records are withheld; paging advances by source positions.
-PwC's nameless Workday slots are excluded only when its official sitemap
+PwC and Bank of America's nameless Workday slots are excluded only when the official sitemap
 independently confirms the same number of unavailable (`null`) URLs. Pagination
 still counts those source slots, and unexpected omissions or changed counts fail.
 Read-only career searches and detail requests retry interrupted connections or

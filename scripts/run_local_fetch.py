@@ -11,7 +11,8 @@ Uses backend.pipeline_skeleton and verified board CSVs in data/boards/.
 import sqlite3
 import csv
 from pathlib import Path
-from backend import pipeline_skeleton as p
+from datetime import datetime, timezone
+from backend import matching_tasks, pipeline_skeleton as p
 from backend.career_sources import SOURCES, UNVERIFIED_SOURCES, VERIFIED_WORLDWIDE_SOURCES
 
 CSV_FILES = [Path(__file__).resolve().parents[1] / "data" / "boards" / name
@@ -47,9 +48,11 @@ def seed_companies(conn):
             raise ValueError('Career catalog key conflicts with an existing ATS record')
     # These feeds now pass live listing and full-description validation using
     # the existing additive observation policy. Enable their saved catalog rows.
-    conn.execute("UPDATE companies SET active=1 WHERE career_source IN ('wipro','jpmorgan') AND active=0")
-    for key in VERIFIED_WORLDWIDE_SOURCES:
+    for key in set(VERIFIED_WORLDWIDE_SOURCES) | {'wipro', 'jpmorgan'}:
+        inactive = conn.execute('SELECT id FROM companies WHERE career_source=? AND active=0', (key,)).fetchall()
         conn.execute('UPDATE companies SET active=1 WHERE career_source=? AND active=0', (key,))
+        for company in inactive:
+            matching_tasks.enqueue_company(conn, company[0], datetime.now(timezone.utc))
     conn.commit()
     print(f"Seeded {inserted} new companies.\n")
 

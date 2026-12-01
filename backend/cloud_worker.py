@@ -227,9 +227,12 @@ def register_routes(application, connection, database):
         with run_pipeline.exclusive_cycle(Path(database).parent / 'pipeline.lock'), conn:
             conn.execute('BEGIN IMMEDIATE')
             for key in sources:
-                if conn.execute('SELECT 1 FROM companies WHERE career_source=?', (key,)).fetchone():
+                existing = conn.execute('SELECT id FROM companies WHERE career_source=?', (key,)).fetchone()
+                if existing:
                     if key in VERIFIED_WORLDWIDE_SOURCES:
-                        conn.execute('UPDATE companies SET active=1 WHERE career_source=? AND active=0', (key,))
+                        changed = conn.execute('UPDATE companies SET active=1 WHERE career_source=? AND active=0', (key,))
+                        if changed.rowcount:
+                            matching_tasks.enqueue_company(conn, existing['id'], datetime.now(timezone.utc))
                     continue
                 conn.execute('''INSERT INTO companies(name,ats_type,board_slug,career_source,active)
                     VALUES(?,'greenhouse',?,?,1)''', (SOURCES[key][0], 'career-site-' + key, key))
@@ -420,6 +423,10 @@ def register_routes(application, connection, database):
             return payload
 
         profile = role_titles.current(conn, user)
+        if not company_values and profile is not None:
+            task = conn.execute('SELECT status FROM matching_tasks WHERE user_id=?', (user['id'],)).fetchone()
+            if task is not None and task['status'] == 'complete':
+                return {'items': [], 'next': user['id']}
         if company_values:
             # Failed boards must not consume the bounded batch's candidate slots.
             yc_selected = conn.execute("SELECT 1 FROM companies WHERE career_source='yc' AND id IN (" +

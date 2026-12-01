@@ -10,6 +10,23 @@ from backend import career_sources as sources
 
 
 class CareerSourceTests(unittest.TestCase):
+    def test_bofa_unavailable_slots_require_matching_official_sitemap_evidence(self):
+        payload = dict(total=3, jobPostings=[dict(bulletFields=['26044027']),
+                       dict(title='Analyst', externalPath='/job/India/Analyst_26044028'),
+                       dict(bulletFields=['26044029'])])
+        root = 'https://ghr.wd1.myworkdayjobs.com/Lateral-US'
+        sitemap = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+                   ''.join('<url><loc>' + root + path + '</loc></url>' for path in
+                           ('null', '/job/India/Analyst_26044028', 'null')) + '</urlset>')
+        with patch.object(sources.Feed, 'json', return_value=payload), \
+                patch.object(sources.Feed, 'request', return_value=sitemap):
+            rows = sources.fetch('bofa', require_complete=True)
+        self.assertEqual([r['external_id'] for r in rows], ['26044028'])
+        with patch.object(sources.Feed, 'json', return_value=payload), \
+                patch.object(sources.Feed, 'request', return_value=sitemap.replace('null', '/job/other')):
+            with self.assertRaises(ValueError):
+                sources.fetch('bofa', require_complete=True)
+
     def test_source_reads_retry_transient_interruptions_within_the_deadline(self):
         response = MagicMock()
         response.__enter__.return_value = response

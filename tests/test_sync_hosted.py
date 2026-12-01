@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from scripts import sync_hosted
-from tests.test_cloud_worker import CloudEndpointTests
+from tests.test_cloud_worker import CloudEndpointTests, NOW
 
 
 class ObservationEndpointTests(CloudEndpointTests):
@@ -49,6 +49,9 @@ class ObservationEndpointTests(CloudEndpointTests):
         self.assertEqual(self.call('sync-catalog', {'sources': ['meta']}).status_code, 400)
 
     def test_catalog_reactivates_only_verified_worldwide_existing_sources(self):
+        from backend import matching_tasks
+        matching_tasks.enqueue(self.conn, 1, 'backlog', NOW)
+        self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
         self.conn.executemany(
             "INSERT INTO companies(name,ats_type,board_slug,career_source,active) VALUES(?, 'greenhouse', ?, ?, 0)",
             [('CloudLinux', 'career-site-cloudlinux', 'cloudlinux'),
@@ -58,6 +61,7 @@ class ObservationEndpointTests(CloudEndpointTests):
         states = dict(self.conn.execute(
             "SELECT career_source,active FROM companies WHERE career_source IN ('cloudlinux','hsbc')"))
         self.assertEqual(states, {'cloudlinux': 1, 'hsbc': 0})
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0], 'pending')
 
     def test_partial_observations_preserve_other_hosted_jobs(self):
         company = self.call('companies').json['companies'][0]

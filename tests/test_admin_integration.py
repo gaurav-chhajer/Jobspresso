@@ -15,6 +15,23 @@ NOW = datetime(2026, 11, 14, 8, tzinfo=timezone.utc)
 
 
 class AdminIntegrationTests(unittest.TestCase):
+    def test_reenabled_user_and_company_reopen_matching_work(self):
+        from backend import matching_tasks
+        self.second_user()
+        with self.conn:
+            matching_tasks.enqueue(self.conn, 2, 'backlog', NOW)
+            self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=2")
+            self.conn.execute('UPDATE users SET active=0 WHERE id=2')
+        admin.user_action(self.conn, 1, 2, 'enable', NOW)
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=2').fetchone()[0], 'pending')
+        company = dict(self.conn.execute('SELECT * FROM companies WHERE id=1').fetchone())
+        with self.conn:
+            matching_tasks.enqueue(self.conn, 1, 'backlog', NOW)
+            self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+            self.conn.execute('UPDATE companies SET active=0 WHERE id=1')
+        self.post('/admin/companies/save',dict(company_id=1,name=company['name'],ats_type=company['ats_type'],
+                  board_slug=company['board_slug'],career_source=company['career_source'] or '',active='on'))
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0], 'pending')
     seed_user = test_web_flows.WebFlowTests.seed_user
     post = test_web_flows.WebFlowTests.post
 
@@ -90,6 +107,7 @@ class AdminIntegrationTests(unittest.TestCase):
         row=self.conn.execute('SELECT session_version,is_admin FROM accounts WHERE user_id=2').fetchone()
         self.assertEqual(tuple(row),(5,0))
         self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM admin_audit_log').fetchone()[0],6)
+        self.assertEqual(self.conn.execute('SELECT revision FROM matching_tasks WHERE user_id=2').fetchone()[0],3)
 
     def test_last_usable_admin_protected(self):
         self.second_user(admin_role=1)
@@ -110,8 +128,11 @@ class AdminIntegrationTests(unittest.TestCase):
         self.post('/admin/jobs/1/action',dict(action='close'))
         pipeline.upsert_jobs(self.conn,1,[dict(external_id='1',title='Updated role',raw_json={'content':'Python job'},url='https://example.test/apply')])
         self.assertEqual(tuple(self.conn.execute('SELECT is_active,admin_closed FROM jobs WHERE id=1').fetchone()),(0,1))
+        self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+        self.conn.commit()
         self.post('/admin/jobs/1/action',dict(action='reopen'))
         self.assertEqual(self.conn.execute('SELECT is_active FROM jobs WHERE id=1').fetchone()[0],1)
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0],'pending')
 
     def test_board_check_is_read_only_and_failure_is_audited(self):
         before=self.conn.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
@@ -273,6 +294,7 @@ class AdminIntegrationTests(unittest.TestCase):
             with visitor.post('/verify-account',data=dict(email='admin-prefix@example.test',code=code,csrf_token=csrf)) as response:
                 self.assertEqual(response.status_code,expected)
         self.assertEqual(self.conn.execute('SELECT email_verified FROM accounts WHERE user_id=2').fetchone()[0],1)
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=2').fetchone()[0], 'pending')
 
     def test_reset_email_mocked_and_failure_does_not_report_success(self):
         self.second_user()
