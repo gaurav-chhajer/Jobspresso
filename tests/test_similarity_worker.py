@@ -140,8 +140,11 @@ class SimilaritySelectionTests(unittest.TestCase):
             with self.subTest(failures=failures):
                 client=MagicMock()
                 client.call.return_value={'companies':[dict(id=i,ats_type='lever',board_slug='fixture',fingerprint='fixture') for i in (1,2)]}
-                outcomes=[requests.Timeout()] + ([[]] if failures==1 else [requests.Timeout()])
-                with patch.object(runner,'HostedClient',return_value=client), patch.object(local_embeddings,'LocalScorer') as scorer, patch.object(runner.pipeline,'fetch_jobs_for_company',side_effect=outcomes), patch.object(runner.time,'monotonic',return_value=0), patch.object(run_similarity,'score_pending',return_value=0) as pending, patch.object(runner,'send_emails',return_value=0) as email:
+                def download(company):
+                    if company['id']==1 or failures==2:
+                        raise requests.Timeout()
+                    return []
+                with patch.object(runner,'HostedClient',return_value=client), patch.object(local_embeddings,'LocalScorer') as scorer, patch.object(runner.pipeline,'fetch_jobs_for_company',side_effect=download) as fetch, patch.object(runner.time,'sleep'), patch.object(runner.time,'monotonic',return_value=0), patch.object(run_similarity,'score_pending',return_value=0) as pending, patch.object(runner,'send_emails',return_value=0) as email:
                     if failures==1:
                         self.assertEqual(watcher.run_cycle("similarity"),0)
                         pending.assert_called_once()
@@ -156,6 +159,8 @@ class SimilaritySelectionTests(unittest.TestCase):
                         email.assert_not_called()
                     scorer.return_value.close.assert_called_once()
                     client.close.assert_called_once()
+                    self.assertEqual(sum(call.args[0]['id']==1 for call in fetch.call_args_list),3)
+                    self.assertEqual(sum(call.args[0]['id']==2 for call in fetch.call_args_list),1 if failures==1 else 3)
 
     def test_cursor_failures_and_budget_do_not_retry_or_fallback(self):
         client, scorer = MagicMock(), MagicMock()

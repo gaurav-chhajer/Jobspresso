@@ -357,8 +357,26 @@ def _download_company(company, deadline, stop):
     source = company.get('career_source')
     if source is not None and source not in career_sources.SOURCES:
         raise ValueError('Unknown career source')
-    return (career_sources.fetch(source, deadline - 120) if source else
-            pipeline.fetch_jobs_for_company(company))
+    if source:
+        return career_sources.fetch(source, deadline - 120)
+    for attempt in range(career_sources.SOURCE_READ_ATTEMPTS):
+        if stop is not None and stop.is_set() or time.monotonic() >= deadline - 120:
+            raise RuntimeError('Fetch cancelled or time budget exhausted')
+        try:
+            return pipeline.fetch_jobs_for_company(company)
+        except requests.exceptions.SSLError:
+            raise
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
+            delay = 2 ** attempt
+            if (attempt == career_sources.SOURCE_READ_ATTEMPTS - 1 or
+                    deadline - time.monotonic() <= delay + 120):
+                raise
+            logger.warning('Board read interrupted: company_id=%s error=%s attempt=%s retry_seconds=%s',
+                           company['id'], type(error).__name__, attempt + 1, delay)
+            if stop is None:
+                time.sleep(delay)
+            elif stop.wait(delay):
+                raise RuntimeError('Fetch cancelled during read recovery') from error
 
 
 @contextmanager

@@ -678,11 +678,9 @@ def register_routes(application, connection, database):
                 result = validate_adapted_result(result)
             else:
                 validate_evaluation(result, user["resume_text"], pipeline.extract_job_description(job))
-            task = conn.execute("SELECT revision FROM matching_tasks WHERE user_id=?", (user_id,)).fetchone()
             pipeline.store_score(conn, job_id, user_id, result)
-            if task and not pipeline.matching_work_batch(conn, user, profile, 1):
-                conn.execute("""UPDATE matching_tasks SET status='complete',last_error=NULL
-                    WHERE user_id=? AND revision=?""", (user_id, task[0]))
+            # Queue completion belongs to /complete-empty, which scans outside
+            # the writer lock and fences concurrent input changes afterwards.
         return {"saved": True}
 
     @routes.post("/job-unavailable")

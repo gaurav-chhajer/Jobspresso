@@ -285,7 +285,10 @@ def create_app(database_path=None, upload_dir=None):
         return render("empty", data, 409)
 
     def database_error(error):
-        application.logger.error("Web data operation failed (%s)", type(error).__name__)
+        code = getattr(error, 'sqlite_errorcode', None)
+        code = code if type(code) is int and 0 <= code <= 2147483647 else None
+        application.logger.error("Web data operation failed (%s): endpoint=%s sqlite_error_code=%s",
+                                 type(error).__name__, request.endpoint, code)
         message = ("Saved dashboard data could not be loaded. Please try again later." if hosted else
                    "Saved dashboard data could not be loaded. Check the local database and application logs.")
         return render("empty", dict(user=None, navigation=NAVIGATION, active=request.endpoint,

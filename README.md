@@ -1187,6 +1187,9 @@ before acquiring the write lock; the server then rechecks the task revision,
 resume/preferences and role profile under the lock before completing the task.
 Concurrent eligibility changes keep the task pending. Deploy the server before restarting the updated
 PC worker. Older workers can still score but do not acknowledge empty tasks.
+Score saves validate only the submitted posting and retain the pending task;
+the next empty-work acknowledgement completes it. They never scan the full
+job pool while holding a write transaction or the pipeline lock.
 With a current role profile, an acknowledged complete task avoids another full
 job scan. New postings, descriptions, resume or preference changes, subscriptions,
 verified or re-enabled accounts, role changes, re-enabled companies and reopened
@@ -1795,13 +1798,17 @@ independently confirms the same number of unavailable (`null`) URLs. Pagination
 still counts those source slots, and unexpected omissions or changed counts fail.
 Read-only career searches and detail requests retry interrupted connections or
 reads at most three times, waiting one then two seconds within the existing
-source deadline. Certificate errors, HTTP rejections and invalid data are not retried.
+source deadline. Certificate errors, permanent HTTP rejections and invalid data are not retried.
+Ordinary Greenhouse, Lever and Ashby boards also retry interrupted read requests
+at most three times with one- and two-second waits, respecting cancellation and
+the fetch deadline. They do not retry certificate errors, HTTP rejections or invalid data.
 
 Recovery cannot repair a removed board, revoked credential, or incompatible
 source response by retrying. Such failures remain visible in worker health and
 the recovery database (`status`, `error`, `attempts`, `due`, `last_success`, and
 `job_count`). Logs report aggregate saved/pending coverage and per-company error
-types and HTTP status codes. A saved company means the configured feed completed
+types and HTTP status codes. Hosted database failures log the endpoint and numeric
+SQLite error code without private exception text. A saved company means the configured feed completed
 and its returned jobs were acknowledged, subject to existing source scope and
 eligibility filtering; it does not imply discovery-only or disabled boards were
 fetched. Spool limits are 64 MiB per company and 512 MiB total; reaching a limit

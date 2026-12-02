@@ -1,6 +1,8 @@
 import os
 import json
 import smtplib
+import sqlite3
+import threading
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
@@ -30,6 +32,50 @@ def title_profile(titles=None):
 
 
 class CloudEndpointTests(unittest.TestCase):
+    def test_standard_board_reads_recover_transient_interruptions(self):
+        company = dict(id=1, ats_type='greenhouse', board_slug='alpha')
+        jobs = [dict(external_id='one', title='Engineer')]
+        for error in (requests.ConnectionError(), requests.Timeout(), requests.exceptions.ChunkedEncodingError()):
+            stop = threading.Event()
+            with self.subTest(error=type(error).__name__), \
+                    patch.object(pipeline, 'fetch_jobs_for_company', side_effect=[error, jobs]) as fetch, \
+                    patch.object(runner.time, 'monotonic', return_value=0), \
+                    patch.object(stop, 'wait', return_value=False) as waiting:
+                self.assertEqual(runner._download_company(company, 1000, stop), jobs)
+            self.assertEqual(fetch.call_count, 2)
+            waiting.assert_called_once_with(1)
+
+    def test_standard_board_recovery_is_bounded_and_preserves_validation_and_tls(self):
+        company = dict(id=1, ats_type='greenhouse', board_slug='alpha')
+        for error, count in ((requests.Timeout(), 3), (requests.exceptions.SSLError(), 1),
+                             (requests.HTTPError(), 1), (ValueError('invalid feed'), 1)):
+            stop = threading.Event()
+            with self.subTest(error=type(error).__name__), \
+                    patch.object(pipeline, 'fetch_jobs_for_company', side_effect=error) as fetch, \
+                    patch.object(runner.time, 'monotonic', return_value=0), \
+                    patch.object(stop, 'wait', return_value=False) as waiting:
+                with self.assertRaises(type(error)):
+                    runner._download_company(company, 1000, stop)
+            self.assertEqual(fetch.call_count, count)
+            self.assertEqual(waiting.call_count, count - 1)
+
+    def test_standard_board_recovery_obeys_stop_and_deadline(self):
+        company = dict(id=1, ats_type='greenhouse', board_slug='alpha')
+        stop = threading.Event()
+        with patch.object(pipeline, 'fetch_jobs_for_company', side_effect=requests.Timeout()) as fetch, \
+                patch.object(runner.time, 'monotonic', return_value=0), \
+                patch.object(stop, 'wait', return_value=True):
+            with self.assertRaisesRegex(RuntimeError, 'cancelled'):
+                runner._download_company(company, 1000, stop)
+        fetch.assert_called_once()
+        with patch.object(pipeline, 'fetch_jobs_for_company', side_effect=requests.Timeout()) as fetch, \
+                patch.object(runner.time, 'monotonic', side_effect=[0, 0, 880]), \
+                patch.object(stop, 'wait') as waiting:
+            with self.assertRaises(requests.Timeout):
+                runner._download_company(company, 1000, stop)
+        fetch.assert_called_once()
+        waiting.assert_not_called()
+
     def test_completed_queue_skips_scans_and_new_postings_reopen_work(self):
         from backend import matching_tasks
         with self.conn:
@@ -308,6 +354,51 @@ class CloudEndpointTests(unittest.TestCase):
         self.conn.execute("UPDATE users SET resume_text='Changed resume'")
         self.conn.commit()
         self.assertEqual(self.call("score", self.score_data(item)).status_code, 409)
+
+    def test_score_save_does_not_scan_the_job_pool_under_its_write_lock(self):
+        from backend import matching_tasks
+        with self.conn:
+            matching_tasks.enqueue(self.conn, 1, 'backlog', NOW)
+        data = self.score_data(self.item())
+        with patch.object(pipeline, 'matching_work_batch',
+                          side_effect=AssertionError('Global eligibility scan inside score save')) as scan:
+            self.assertEqual(self.call('score', data).json, {'saved': True})
+        scan.assert_not_called()
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0],
+                         'pending')
+        self.assertEqual(self.conn.execute('SELECT is_stale FROM scores WHERE user_id=1 AND job_id=?',
+                                          (data['job_id'],)).fetchone()[0], 0)
+
+    def test_sqlite_failures_log_safe_codes_without_private_exception_text(self):
+        data = self.score_data(self.item())
+        for code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_FULL):
+            # The HTML error page sets a browser cookie; each worker case is stateless.
+            self.client = self.app.test_client()
+            error = sqlite3.OperationalError('private database details must not be logged')
+            error.sqlite_errorcode = code
+            with self.subTest(code=code), \
+                    patch.object(pipeline, 'store_score', side_effect=error), \
+                    self.assertLogs(self.app.logger.name, level='ERROR') as logs:
+                response = self.call('score', data)
+            self.assertEqual(response.status_code, 503)
+            text = '\n'.join(logs.output)
+            self.assertIn('sqlite_error_code=' + str(code), text)
+            self.assertIn('endpoint=worker.score', text)
+            self.assertNotIn('private database details', text)
+            self.assertNotIn('private database details', response.get_data(as_text=True))
+
+    def test_last_score_completes_through_the_existing_fenced_empty_acknowledgement(self):
+        from backend import matching_tasks
+        with self.conn:
+            matching_tasks.enqueue(self.conn, 1, 'backlog', NOW)
+        for item in self.call('work').json['items']:
+            self.assertEqual(self.call('score', self.score_data(item)).json, {'saved': True})
+        payload = self.call('work').json
+        self.assertEqual(payload['items'], [])
+        self.assertIn('empty_task', payload)
+        self.assertEqual(self.call('complete-empty', payload['empty_task']).json, {'completed': True})
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0],
+                         'complete')
 
     def test_deterministic_worker_score_is_validated_and_saved_separately(self):
         item = self.item()
@@ -744,8 +835,13 @@ class CloudEndpointTests(unittest.TestCase):
             return sorted(candidate_filter(conn, user), key=lambda job: job['company_id'])
         healthy = dict(external_id='2', title='Software Engineer', url='https://example.test/apply',
                        raw_json=dict(descriptionPlain='Python'))
+        def download(company):
+            if company['id'] == 1:
+                raise requests.Timeout()
+            return [healthy]
         with patch.object(pipeline, 'GROQ_API_KEY', 'synthetic'), \
-                patch.object(pipeline, 'fetch_jobs_for_company', side_effect=[requests.Timeout(), [healthy]]), \
+                patch.object(pipeline, 'fetch_jobs_for_company', side_effect=download), \
+                patch.object(runner.time, 'sleep'), \
                 patch.object(pipeline, 'filter_candidate_jobs', side_effect=ordered_candidates), \
                 patch.object(pipeline, 'score_job_for_user', return_value=test_evaluation.sample_result()) as score, \
                 patch.object(runner.time, 'monotonic', return_value=0):
@@ -1161,8 +1257,13 @@ class CloudRunnerTests(unittest.TestCase):
         companies = [dict(id=number, name="Synthetic", ats_type="lever", board_slug="synthetic", fingerprint="0" * 64)
                      for number in (1, 2)]
         client.call.side_effect = [dict(companies=companies), dict(saved=0)]
+        def download(company):
+            if company['id'] == 1:
+                raise requests.Timeout()
+            return []
         with patch.object(pipeline, "GROQ_API_KEY", ""), \
-                patch.object(pipeline, "fetch_jobs_for_company", side_effect=[requests.Timeout(), []]), \
+                patch.object(pipeline, "fetch_jobs_for_company", side_effect=download), \
+                patch.object(runner.time, 'sleep'), \
                 patch.object(pipeline, "score_job_for_user") as score, \
                 patch.object(runner.time, "monotonic", return_value=0):
             self.assertEqual(runner.fetch_and_score(client, 420, fetch_only=True), 1)
@@ -1182,8 +1283,13 @@ class CloudRunnerTests(unittest.TestCase):
         companies = [dict(id=number, name="Synthetic", ats_type="lever", board_slug="synthetic", fingerprint="0" * 64)
                      for number in (1, 2)]
         client.call.side_effect = [dict(companies=companies), dict(saved=0), dict(items=[], next=None)]
+        def download(company):
+            if company['id'] == 1:
+                raise requests.Timeout()
+            return []
         with patch.object(pipeline, "GROQ_API_KEY", "synthetic"), \
-                patch.object(pipeline, "fetch_jobs_for_company", side_effect=[requests.Timeout(), []]), \
+                patch.object(pipeline, "fetch_jobs_for_company", side_effect=download), \
+                patch.object(runner.time, 'sleep'), \
                 patch.object(runner.time, "monotonic", return_value=0):
             self.assertEqual(runner.fetch_and_score(client, 2100), 1)
         self.assertEqual(client.call.call_args_list[1].args[1]["company_id"], 2)
@@ -1191,6 +1297,7 @@ class CloudRunnerTests(unittest.TestCase):
         client.call.return_value = dict(companies=companies)
         with patch.object(pipeline, "GROQ_API_KEY", "synthetic"), \
                 patch.object(pipeline, "fetch_jobs_for_company", side_effect=requests.Timeout()), \
+                patch.object(runner.time, 'sleep'), \
                 patch.object(runner.time, "monotonic", return_value=0):
             with self.assertRaises(RuntimeError):
                 runner.fetch_and_score(client, 2100)
