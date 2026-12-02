@@ -1,6 +1,7 @@
 """Durable direct-feed recovery. Only acknowledged transfers advance a company."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 import hashlib
 import json
 import logging
@@ -80,34 +81,97 @@ def receipt(client, company_id):
     return result
 
 
-def attempt(conn, client, row, deadline, stop):
+def prepare(company, deadline, stop):
+    """Download on a source-owned session; never access hosted or SQLite state."""
+    if stop.is_set() or time.monotonic() >= deadline - 120:
+        raise RuntimeError('Feed preparation stopped before downloading')
+    source = company.get('career_source')
+    coverage = {'complete': True}
+    if source in ADDITIVE_RECONCILIATION_SOURCES:
+        jobs = career_sources.fetch(source, deadline - 120, coverage=coverage)
+    else:
+        jobs = (career_sources.fetch(source, deadline - 120, require_complete=True) if source else
+                worker._download_company(company, deadline, stop))
+    mode = mode_for_source(source)
+    jobs = deduplicate(jobs, mode)
+    envelope = dict(company_id=company['id'], fingerprint=company['fingerprint'], mode=mode)
+    endpoint = 'observations' if source in ADDITIVE_RECONCILIATION_SOURCES else 'snapshot'
+    # Reserve room for transfer identity before enforcing existing request limits.
+    if mode == 'snapshot' and (len(jobs) > worker.MAX_JOBS or
+            len(json.dumps(dict(envelope, jobs=jobs), allow_nan=False).encode()) > worker.MAX_BODY_BYTES - 256):
+        mode, endpoint = 'observed', 'observations'
+        envelope['mode'] = mode
+    batches = (list(observation_batches(envelope, jobs, worker.MAX_JOBS, worker.MAX_BODY_BYTES - 256))
+               if mode == 'observed' else [dict(envelope, jobs=jobs)])
+    serialized = encode(dict(endpoint=endpoint, batches=batches, count=len(jobs), complete=coverage['complete']))
+    if len(serialized.encode()) > MAX_FEED_BYTES:
+        raise ValueError('Durable feed spool size limit reached')
+    return serialized
+
+
+def prepared_feeds(conn, client, identities, deadline, stop):
+    """Bound downloads/results; the caller alone journals and submits transfers."""
+    executor = ThreadPoolExecutor(max_workers=worker.MAX_FETCH_WORKERS, thread_name_prefix='recovery-fetch')
+    remaining = iter(identities)
+    pending = {}
+
+    def submit_next():
+        if stop.is_set() or time.monotonic() >= deadline - 120:
+            return
+        identity = next(remaining, None)
+        if identity is None:
+            return
+        row = conn.execute('SELECT * FROM feeds WHERE company_id=?', (identity['company_id'],)).fetchone()
+        previous = row['previous_token']
+        future = Future()
+        try:
+            worker.report_health(client, 'fetch', 'running', row['company_id'])
+            if row['payload']:
+                future.set_result(None)
+            else:
+                # Fence before downloading, just as in the sequential recovery path.
+                current = receipt(client, row['company_id'])
+                previous = current['token'] if current else None
+                future = executor.submit(prepare, json.loads(row['company']), deadline, stop)
+        except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError) as error:
+            future.set_exception(error)
+        pending[future] = (row, previous)
+
+    try:
+        for _ in range(worker.MAX_FETCH_WORKERS):
+            submit_next()
+        while pending:
+            completed, _ = wait(pending, timeout=30, return_when=FIRST_COMPLETED)
+            while completed:
+                future = completed.pop()
+                row, previous = pending.pop(future)
+                yield row, previous, future
+                del future
+                submit_next()
+    finally:
+        for future in pending:
+            future.cancel()
+        executor.shutdown(wait=True, cancel_futures=True)
+        for future, (row, _) in pending.items():
+            if not future.cancelled():
+                error = future.exception()
+                logger.warning('Unjournalled download retained at source: company_id=%s error=%s; recovery remains due',
+                               row['company_id'], type(error).__name__ if error else 'coordinator_stopped')
+
+
+def attempt(conn, client, row, deadline, stop, *, prepared=None):
     company = json.loads(row['company'])
     company_id = company['id']
     payload = json.loads(row['payload']) if row['payload'] else None
     previous = row['previous_token']
     if payload is None:
-        current = receipt(client, company_id)
-        previous = current['token'] if current else None
-        source = company.get('career_source')
-        coverage = {'complete': True}
-        if source in ADDITIVE_RECONCILIATION_SOURCES:
-            jobs = career_sources.fetch(source, deadline - 120, coverage=coverage)
+        if prepared is None:
+            current = receipt(client, company_id)
+            previous = current['token'] if current else None
+            serialized = prepare(company, deadline, stop)
         else:
-            jobs = (career_sources.fetch(source, deadline - 120, require_complete=True) if source else
-                    worker._download_company(company, deadline, stop))
-        mode = mode_for_source(source)
-        jobs = deduplicate(jobs, mode)
-        envelope = dict(company_id=company_id, fingerprint=company['fingerprint'], mode=mode)
-        endpoint = 'observations' if source in ADDITIVE_RECONCILIATION_SOURCES else 'snapshot'
-        # Reserve room for transfer identity before enforcing existing request limits.
-        if mode == 'snapshot' and (len(jobs) > worker.MAX_JOBS or
-                len(json.dumps(dict(envelope, jobs=jobs), allow_nan=False).encode()) > worker.MAX_BODY_BYTES - 256):
-            mode, endpoint = 'observed', 'observations'
-            envelope['mode'] = mode
-        batches = (list(observation_batches(envelope, jobs, worker.MAX_JOBS, worker.MAX_BODY_BYTES - 256))
-                   if mode == 'observed' else [dict(envelope, jobs=jobs)])
-        payload = dict(endpoint=endpoint, batches=batches, count=len(jobs), complete=coverage['complete'])
-        serialized = encode(payload)
+            serialized, previous = prepared
+        payload = json.loads(serialized)
         size = len(serialized.encode())
         used = conn.execute('SELECT coalesce(sum(length(cast(payload AS BLOB))),0) FROM feeds').fetchone()[0]
         if size > MAX_FEED_BYTES or used + size > MAX_SPOOL_BYTES:
@@ -159,7 +223,7 @@ def attempt(conn, client, row, deadline, stop):
 def run_round(client, deadline, stop, *, path=STATE_PATH):
     """One bounded attempt per due company; the scheduler owns subsequent attempts."""
     worker.report_health(client, 'fetch', 'running')
-    with closing(connect(path)) as conn:
+    with closing(connect(path)) as conn, ExitStack() as cleanup:
         synchronize(conn, client.call('companies').get('companies'))
         now = time.time()
         # Saved deadlines may have been persisted by a worker with a longer interval.
@@ -169,13 +233,12 @@ def run_round(client, deadline, stop, *, path=STATE_PATH):
             AND (due<=? OR (status='saved' AND last_success<=?))
             ORDER BY CASE WHEN status IN ('pending','transferring') THEN 0 ELSE 1 END,due,company_id""",
                             (now, now - REFRESH_SECONDS)).fetchall()
-        for identity in rows:
-            if stop.is_set() or time.monotonic() >= deadline - 120:
-                break
-            row = conn.execute('SELECT * FROM feeds WHERE company_id=?', (identity['company_id'],)).fetchone()
+        downloads = cleanup.enter_context(closing(prepared_feeds(conn, client, rows, deadline, stop)))
+        for row, previous, future in downloads:
             try:
-                worker.report_health(client, 'fetch', 'running', row['company_id'])
-                attempt(conn, client, row, deadline, stop)
+                serialized = future.result()
+                attempt(conn, client, row, deadline, stop,
+                        prepared=(serialized, previous) if serialized is not None else None)
             except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError) as error:
                 attempts = min(row['attempts'] + 1, 32)
                 delay = min(3600, 60 * 2 ** min(attempts - 1, 6))
@@ -204,6 +267,9 @@ def run_round(client, deadline, stop, *, path=STATE_PATH):
                                      error_code='transfer_error' if transferred else 'source_error')
                 logger.error('Feed remains pending: company_id=%s error=%s retry_seconds=%s attempts=%s',
                              row['company_id'], code, delay, attempts)
+            finally:
+                # Release consumed results before the coordinator admits another download.
+                serialized, future = None, None
         counts = dict(conn.execute('SELECT status,count(*) FROM feeds GROUP BY status').fetchall())
         logger.info('Durable feed coverage: saved=%s pending=%s transferring=%s inactive=%s',
                     counts.get('saved', 0), counts.get('pending', 0), counts.get('transferring', 0), counts.get('inactive', 0))

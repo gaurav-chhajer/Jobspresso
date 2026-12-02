@@ -35,10 +35,153 @@ class RecoveryTests(unittest.TestCase):
             order.append(company['id'])
             return self.jobs
 
-        with patch.object(self.hosted, 'call', side_effect=call), \
+        with patch.object(worker, 'MAX_FETCH_WORKERS', 1), \
+                patch.object(self.hosted, 'call', side_effect=call), \
                 patch.object(worker, '_download_company', side_effect=download):
             self.run_round()
         self.assertEqual(order, [2, 1])
+
+    def test_blocked_download_does_not_block_other_verified_saves(self):
+        self.setup_recovery()
+        companies = [c for c in self.call('companies').json['companies'] if c['id'] in (1, 2)]
+        original_call = self.hosted.call
+        owner = threading.get_ident()
+        fast_saved = threading.Event()
+        saved = []
+
+        def call(route, data=None):
+            self.assertEqual(threading.get_ident(), owner)
+            if route == 'companies':
+                return {'companies': companies}
+            result = original_call(route, data)
+            if route in ('snapshot', 'observations') and data is not None:
+                saved.append(data['company_id'])
+                if data['company_id'] == 2:
+                    fast_saved.set()
+            return result
+
+        def download(company, deadline, stop):
+            self.assertNotEqual(threading.get_ident(), owner)
+            if company['id'] == 1:
+                self.assertTrue(fast_saved.wait(5), 'Fast feed must save while the first download is blocked')
+            return self.jobs
+
+        with patch.object(self.hosted, 'call', side_effect=call), \
+                patch.object(worker, '_download_company', side_effect=download):
+            self.run_round()
+        self.assertEqual(saved, [2, 1])
+        with closing(recovery.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM feeds WHERE status='saved'").fetchone()[0], 2)
+
+    def test_download_failure_is_isolated_from_other_feed(self):
+        self.setup_recovery()
+        companies = [c for c in self.call('companies').json['companies'] if c['id'] in (1, 2)]
+        original_call = self.hosted.call
+
+        def call(route, data=None):
+            return {'companies': companies} if route == 'companies' else original_call(route, data)
+
+        def download(company, deadline, stop):
+            if company['id'] == 1:
+                raise requests.Timeout()
+            return self.jobs
+
+        with patch.object(self.hosted, 'call', side_effect=call), \
+                patch.object(worker, '_download_company', side_effect=download):
+            self.run_round()
+        with closing(recovery.connect(self.path)) as conn:
+            states = [tuple(r) for r in conn.execute('SELECT company_id,status,error FROM feeds ORDER BY company_id')]
+        self.assertEqual(states, [(1, 'pending', 'Timeout'), (2, 'saved', '')])
+
+    def test_download_and_result_admission_is_bounded(self):
+        self.setup_recovery()
+        companies = [dict(self.company, id=i) for i in range(1, 9)]
+        original_call = self.hosted.call
+        barrier = threading.Barrier(4, timeout=5)
+        lock = threading.Lock()
+        active, peak = 0, 0
+        admitted = []
+        owner = threading.get_ident()
+
+        def call(route, data=None):
+            self.assertEqual(threading.get_ident(), owner)
+            if route == 'companies':
+                return {'companies': companies}
+            if route.startswith('feed-receipt?'):
+                return {'receipt': None}
+            return original_call(route, data)
+
+        def prepare(company, deadline, stop):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            try:
+                barrier.wait()
+                return '{}'
+            finally:
+                with lock:
+                    active -= 1
+
+        def attempt(conn, client, row, deadline, stop, *, prepared):
+            self.assertEqual(threading.get_ident(), owner)
+            admitted.append(row['company_id'])
+
+        with patch.object(self.hosted, 'call', side_effect=call), \
+                patch.object(recovery, 'prepare', side_effect=prepare), \
+                patch.object(recovery, 'attempt', side_effect=attempt):
+            self.run_round()
+        self.assertEqual(peak, 4)
+        self.assertEqual(sorted(admitted), list(range(1, 9)))
+
+    def test_stop_drains_started_downloads_without_admitting_or_uploading_more(self):
+        self.setup_recovery()
+        companies = [c for c in self.call('companies').json['companies'] if c['id'] in (1, 2)]
+        companies.append(dict(self.company, id=3))
+        original_call = self.hosted.call
+        barrier = threading.Barrier(2, timeout=5)
+        stop = threading.Event()
+
+        def call(route, data=None):
+            return {'companies': companies} if route == 'companies' else original_call(route, data)
+
+        def download(company, deadline, stopped):
+            barrier.wait()
+            stopped.set()
+            return self.jobs
+
+        with patch.object(worker, 'MAX_FETCH_WORKERS', 2), \
+                patch.object(self.hosted, 'call', side_effect=call), \
+                patch.object(worker, '_download_company', side_effect=download) as downloaded, \
+                patch.object(recovery.time, 'monotonic', return_value=0):
+            recovery.run_round(self.hosted, 10000, stop, path=self.path)
+        self.assertEqual(downloaded.call_count, 2)
+        self.assertEqual(self.posts, [])
+        with closing(recovery.connect(self.path)) as conn:
+            states = [tuple(r) for r in conn.execute(
+                'SELECT company_id,status,payload IS NOT NULL FROM feeds ORDER BY company_id')]
+        self.assertEqual(states, [(1, 'transferring', 1), (2, 'transferring', 1), (3, 'pending', 0)])
+
+    def test_preflight_receipt_failure_does_not_block_other_download(self):
+        self.setup_recovery()
+        companies = [c for c in self.call('companies').json['companies'] if c['id'] in (1, 2)]
+        original_call = self.hosted.call
+
+        def call(route, data=None):
+            if route == 'companies':
+                return {'companies': companies}
+            if route == 'feed-receipt?company_id=1':
+                raise requests.Timeout()
+            return original_call(route, data)
+
+        with patch.object(self.hosted, 'call', side_effect=call), \
+                patch.object(worker, '_download_company', return_value=self.jobs) as downloaded:
+            self.run_round()
+        self.assertEqual(downloaded.call_count, 1)
+        self.assertEqual(downloaded.call_args.args[0]['id'], 2)
+        with closing(recovery.connect(self.path)) as conn:
+            self.assertEqual([tuple(r) for r in conn.execute('SELECT company_id,status FROM feeds ORDER BY company_id')],
+                             [(1, 'pending'), (2, 'saved')])
 
     setUp = test_cloud_worker.CloudEndpointTests.setUp
     call = test_cloud_worker.CloudEndpointTests.call
@@ -227,7 +370,8 @@ class RecoveryTests(unittest.TestCase):
             recovery.synchronize(conn, [self.company])
             with conn:
                 conn.execute('UPDATE feeds SET attempts=12')
-        with patch.object(recovery, 'attempt', side_effect=worker.HostedInputsChanged()):
+        with patch.object(worker, '_download_company', return_value=self.jobs), \
+                patch.object(recovery, 'attempt', side_effect=worker.HostedInputsChanged()):
             self.run_round()
         self.assertEqual(self.state()['attempts'], 0)
         self.assertEqual(self.state()['due'], 1000)

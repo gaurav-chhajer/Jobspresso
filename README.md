@@ -1742,8 +1742,13 @@ restarts. Each scheduler pass attempts each due company once. Failures remain
 pending with exponential backoff from one minute to one hour; successful feeds
 refresh every 30 minutes. Existing saved hourly deadlines honor the shorter
 interval on the next scheduler pass. The scheduler checks for due work every
-minute. Direct feeds are
-processed sequentially to bound buffered data and hosted load. Scoring remains
+minute. Direct feeds use the existing four-download limit, with source-owned
+request sessions and at most four admitted downloads/results. Completed downloads
+can be saved while another source is slow. The coordinator alone accesses recovery
+SQLite state and hosted receipts/uploads; hosted writes remain serialized. Each
+prepared feed retains the 64 MiB limit and the durable spool retains its 512 MiB
+limit. Stopping prevents further admissions/uploads; already started downloads
+finish within their source deadlines and are journalled for the next run. Scoring remains
 independent, and web discovery retains the local worker's hourly cadence.
 
 Apply additive migration `064_feed_transfer_receipts.sql` after a verified
