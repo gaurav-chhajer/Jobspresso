@@ -1182,9 +1182,10 @@ does not send emails. Restart the updated PC worker to load parallel fetching.
 The Matching queue page lists stale scores in pages of 30 with their current
 exclusion reason, including inactive jobs, subscriptions, preferences, and
 role-family aliases. Excluded historical scores remain stale. The hosted worker
-acknowledges empty tasks through an authenticated POST; the server rechecks task
-revision, resume/preferences, and current eligibility under its database write
-lock before completing the task. Deploy the server before restarting the updated
+acknowledges empty tasks through an authenticated POST. The eligibility scan runs
+before acquiring the write lock; the server then rechecks the task revision,
+resume/preferences and role profile under the lock before completing the task.
+Concurrent eligibility changes keep the task pending. Deploy the server before restarting the updated
 PC worker. Older workers can still score but do not acknowledge empty tasks.
 With a current role profile, an acknowledged complete task avoids another full
 job scan. New postings, descriptions, resume or preference changes, subscriptions,
@@ -1192,6 +1193,12 @@ verified or re-enabled accounts, role changes, re-enabled companies and reopened
 jobs queue matching again. Explicit company-scoped work still checks its jobs.
 Read-only feed receipt requests use the worker's bounded network recovery;
 uncertain uploads retain their original transfer identity for reconciliation.
+Title scans reuse repeated title matches within a bounded request-local cache.
+Location normalization skips Unicode combining-mark iteration for ASCII text;
+country/city coverage and eligibility rules stay the same. After large catalog
+imports or index changes, refresh SQLite planner statistics during a maintenance
+pause (`ANALYZE jobs; ANALYZE scores;`). Missing statistics can cause bounded job-ID
+queries to probe the company index repeatedly instead of using primary-key lookups.
 
 Administrators have a **Workflow monitor** navigation tab at
 `/admin/workflow-monitor`. The route requires an authenticated admin account and

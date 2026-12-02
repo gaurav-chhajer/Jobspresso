@@ -393,6 +393,12 @@ def select(candidates, profile):
     if profile["status"] != "ready":
         return []
     indexed, max_words = _alias_index(profile['families'])
-    matches = [(_match_title(job['title'], indexed, max_words), job) for job in candidates]
+    # Employer feeds repeat titles across locations. Reuse the match within this
+    # scan without retaining a user's profile or job rows between requests.
+    @lru_cache(maxsize=4096)
+    def title_index(title):
+        return _match_title(title, indexed, max_words)
+
+    matches = [(title_index(job['title']), job) for job in candidates]
     return [job for index, job in sorted((pair for pair in matches if pair[0] is not None),
                                        key=lambda pair: (pair[0], pair[1]["id"]))]

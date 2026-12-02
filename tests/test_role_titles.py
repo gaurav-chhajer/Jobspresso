@@ -19,6 +19,19 @@ def profile():
 
 
 class TitleTests(unittest.TestCase):
+    def test_repeated_titles_reuse_matches_without_changing_order_or_profile(self):
+        jobs = [dict(id=4, title='Python Developer'), dict(id=2, title='Software Engineer'),
+                dict(id=3, title='Python Developer'), dict(id=1, title='Software Engineer II')]
+        value = profile()
+        original = role_titles._match_title
+        with patch.object(role_titles, '_match_title', wraps=original) as match:
+            result = role_titles.select(iter(jobs), value)
+        self.assertEqual([job['id'] for job in result], [3, 4, 2])
+        self.assertEqual(match.call_count, 3)
+        changed = copy.deepcopy(value)
+        changed['families'][2]['aliases'].append('Software Engineer II')
+        self.assertEqual([job['id'] for job in role_titles.select(iter(jobs), changed)], [3, 4, 1, 2])
+
     def test_title_normalization_cache_is_bounded_and_preserves_constraints(self):
         role_titles.title_terms.cache_clear()
         try:

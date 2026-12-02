@@ -1,8 +1,18 @@
 import unittest
+import unicodedata
+from backend.locations import normalized
 from backend.locations import matches
 from backend.pipeline_skeleton import _matches_location
 
 class LocationsTests(unittest.TestCase):
+    def test_normalization_preserves_ascii_and_unicode_semantics(self):
+        for value in ('', '  NEW\tYORK\n', 'Sao Paulo', 'São Paulo', 'München',
+                      'İstanbul', 'Straße', 'Cafe\u0301', '東京', 'Łódź', 'ＡＢＣ'):
+            with self.subTest(value=value):
+                expected = ' '.join(''.join(c for c in unicodedata.normalize('NFKD', value.casefold())
+                                           if not unicodedata.combining(c)).split())
+                self.assertEqual(normalized(value), expected)
+
     def test_india_expansion(self):
         for location in ('Bangalore','Bengaluru','Pune','Mumbai, Maharashtra','Hyderabad, India','Remote - India','IN','Pune / Chennai','Tamil Nadu','IND'):
             with self.subTest(location=location):

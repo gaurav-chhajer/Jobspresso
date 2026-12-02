@@ -475,14 +475,23 @@ def register_routes(application, connection, database):
         if type(revision) is not int or revision < 0:
             raise ValueError('Invalid task revision')
         conn = connection()
+        user = eligible_user(conn, uid)
+        task = conn.execute('SELECT revision FROM matching_tasks WHERE user_id=?', (uid,)).fetchone()
+        if user is None or task is None or task['revision'] != revision or data.get('fingerprint') != fingerprint(dict(user)):
+            return {'completed': False}
+        profile = role_titles.current(conn, user)
+        profile_fingerprint = fingerprint(profile)
+        # The full scan must not hold the writer lock needed by incoming feeds.
+        # Eligibility-changing writes enqueue a new revision; fence it below.
+        if pipeline.matching_work_batch(conn, user, profile, 1):
+            return {'completed': False}
         with run_pipeline.exclusive_cycle(Path(database).parent / 'pipeline.lock'), conn:
             conn.execute('BEGIN IMMEDIATE')
             user = eligible_user(conn, uid)
             task = conn.execute('SELECT revision FROM matching_tasks WHERE user_id=?', (uid,)).fetchone()
             if user is None or task is None or task['revision'] != revision or data.get('fingerprint') != fingerprint(dict(user)):
                 return {'completed': False}
-            profile = role_titles.current(conn, user)
-            if pipeline.matching_work_batch(conn, user, profile, 1):
+            if fingerprint(role_titles.current(conn, user)) != profile_fingerprint:
                 return {'completed': False}
             conn.execute("UPDATE matching_tasks SET status='complete',last_error=NULL,updated_at=? WHERE user_id=? AND revision=?",
                          (datetime.now(timezone.utc).isoformat(), uid, revision))

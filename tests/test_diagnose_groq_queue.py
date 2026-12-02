@@ -13,6 +13,44 @@ from tests import test_cloud_worker, test_evaluation
 
 
 class QueueDiagnosticTests(unittest.TestCase):
+    def test_empty_scan_releases_writer_lock_and_rejects_new_revision(self):
+        from backend import matching_tasks
+        from datetime import datetime, timezone
+        from scripts import run_pipeline
+        self.preferences(roles=['Unrelated role'])
+        matching_tasks.enqueue(self.conn, 1, 'backlog', datetime.now(timezone.utc))
+        self.conn.commit()
+        acknowledgement = self.call('work')['empty_task']
+
+        def scan(conn, user, profile, limit):
+            self.assertFalse(conn.in_transaction)
+            with run_pipeline.exclusive_cycle(self.database.parent / 'pipeline.lock'):
+                with self.conn:
+                    matching_tasks.enqueue(self.conn, 1, 'postings', datetime.now(timezone.utc))
+            return []
+
+        with patch.object(pipeline, 'matching_work_batch', side_effect=scan):
+            self.assertFalse(self.call('complete-empty', acknowledgement)['completed'])
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0], 'pending')
+
+    def test_empty_scan_rejects_a_role_profile_changed_before_commit(self):
+        from backend import matching_tasks
+        from datetime import datetime, timezone
+        self.preferences(roles=['Unrelated role'])
+        matching_tasks.enqueue(self.conn, 1, 'backlog', datetime.now(timezone.utc))
+        self.conn.commit()
+        acknowledgement = self.call('work')['empty_task']
+
+        def scan(conn, user, profile, limit):
+            changed = dict(profile, reason='Changed after the eligibility scan')
+            with self.conn:
+                role_titles.save(self.conn, dict(user), changed)
+            return []
+
+        with patch.object(pipeline, 'matching_work_batch', side_effect=scan):
+            self.assertFalse(self.call('complete-empty', acknowledgement)['completed'])
+        self.assertEqual(self.conn.execute('SELECT status FROM matching_tasks WHERE user_id=1').fetchone()[0], 'pending')
+
     def test_parallel_downloads_overlap_and_bound_inflight_work(self):
         barrier = threading.Barrier(runner.MAX_FETCH_WORKERS)
         lock = threading.Lock()

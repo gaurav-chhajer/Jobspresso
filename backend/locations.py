@@ -6,7 +6,10 @@ from geonamescache import GeonamesCache
 
 
 def normalized(value):
-    return ' '.join(''.join(c for c in unicodedata.normalize('NFKD',value.casefold()) if not unicodedata.combining(c)).split())
+    text = unicodedata.normalize('NFKD', value.casefold())
+    if not text.isascii():
+        text = ''.join(c for c in text if not unicodedata.combining(c))
+    return ' '.join(text.split())
 
 
 @lru_cache(maxsize=1)
