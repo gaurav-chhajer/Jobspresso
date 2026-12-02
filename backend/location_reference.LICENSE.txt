@@ -1,0 +1,37 @@
+Geographic reference attribution
+===============================
+
+Geographic data: GeoNames (https://www.geonames.org/).
+GeoNames makes its data available under a Creative Commons Attribution license:
+https://www.geonames.org/export/#terms
+
+Source snapshot: geonamescache 3.0.2, minimum city population 500.
+https://pypi.org/project/geonamescache/3.0.2/
+https://github.com/yaph/geonamescache
+
+StudentConnect projects the required country, city, alternate-name, US state and
+administrative-code fields into a compressed JSON reference. All names and IDs
+used by the existing location index are retained; unused geographic fields and
+alternative population datasets are omitted. GeoNames provides its data as-is,
+without warranties of accuracy, timeliness or completeness.
+
+GeonamesCache license notice
+---------------------------
+Copyright (C) 2021 by Ramiro Gómez (https://ramiro.org/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

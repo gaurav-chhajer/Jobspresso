@@ -1210,6 +1210,26 @@ imports or index changes, refresh SQLite planner statistics during a maintenance
 pause (`ANALYZE jobs; ANALYZE scores;`). Missing statistics can cause bounded job-ID
 queries to probe the company index repeatedly instead of using primary-key lookups.
 
+Location matching reads `backend/location_reference.json.gz`, a bounded, offline
+projection of the GeoNames reference distributed by geonamescache 3.0.2. It retains
+252 countries, 234,908 cities, all 1,418,691 original city names/alternate names,
+and 51 US states. The resulting 964,470-alias index is identical to the previous
+index. Compressed input is limited to 10 MiB and decoded input to 32 MiB; missing,
+corrupt or incompatible data fails explicitly. Attribution and source-license
+information are in `backend/location_reference.LICENSE.txt`.
+
+After installing the local development requirements, regenerate this asset with
+`.\.venv\Scripts\python.exe -B -m scripts.build_location_reference`. The generator
+requires the pinned source version, validates coverage fields and replaces the
+generated file atomically. Runtime location matching does not import geonamescache.
+Validate the release archive and retain an off-host copy of the original wheel
+and requirements before changing server dependencies. Near the hosting quota,
+pause the worker, remove the unused package and immediately activate the tested
+asset-aware release to provide extraction space. Keep a known asset-aware release
+for rollback; older releases require restoring geonamescache 3.0.2 and their
+original requirements before activation. A separate dependency-manifest release
+then removes the obsolete runtime requirement while retaining local build support.
+
 Administrators have a **Workflow monitor** navigation tab at
 `/admin/workflow-monitor`. The route requires an authenticated admin account and
 only reads that account's workflows, scoring, application, and email history.

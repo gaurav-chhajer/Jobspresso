@@ -1,8 +1,72 @@
 """Offline country/city matching using GeoNames; no external geocoding calls."""
 from functools import lru_cache
+import gzip
+from io import BytesIO
+import json
+from pathlib import Path
 import re
 import unicodedata
-from geonamescache import GeonamesCache
+
+REFERENCE_PATH = Path(__file__).with_name('location_reference.json.gz')
+REFERENCE_SOURCE_VERSION = '3.0.2'
+MAX_REFERENCE_COMPRESSED_BYTES = 10 * 1024 * 1024
+MAX_REFERENCE_BYTES = 32 * 1024 * 1024
+
+
+def _validate_reference(value):
+    """Reject corrupt or oversized reference data instead of reducing coverage."""
+    if (not isinstance(value, dict) or set(value) != {
+            'version', 'source_version', 'min_population', 'countries', 'cities', 'us_states'} or
+            type(value['version']) is not int or value['version'] != 1 or
+            value['source_version'] != REFERENCE_SOURCE_VERSION or
+            type(value['min_population']) is not int or value['min_population'] != 500):
+        raise ValueError('Invalid geographic reference metadata')
+    countries, cities, states = value['countries'], value['cities'], value['us_states']
+    if (not isinstance(countries, list) or not 1 <= len(countries) <= 1000 or
+            not isinstance(cities, list) or not 1 <= len(cities) <= 300000 or
+            not isinstance(states, list) or not 1 <= len(states) <= 100):
+        raise ValueError('Invalid geographic reference counts')
+    codes = set()
+    for row in countries:
+        if (not isinstance(row, list) or len(row) != 3 or
+                not isinstance(row[0], str) or len(row[0]) != 2 or
+                not row[0].isascii() or not row[0].isalpha() or not row[0].isupper() or
+                row[0] in codes or not isinstance(row[1], str) or len(row[1]) > 10 or
+                not isinstance(row[2], str) or not 1 <= len(row[2]) <= 1000):
+            raise ValueError('Invalid geographic country reference')
+        codes.add(row[0])
+    identifiers, names = set(), 0
+    for row in cities:
+        if (not isinstance(row, list) or len(row) != 5 or
+                type(row[0]) is not int or not 1 <= row[0] <= 2147483647 or row[0] in identifiers or
+                not isinstance(row[1], str) or not 1 <= len(row[1]) <= 1000 or
+                not isinstance(row[2], str) or row[2] not in codes or
+                not isinstance(row[3], str) or len(row[3]) > 1000 or
+                not isinstance(row[4], list) or len(row[4]) > 1000 or
+                any(not isinstance(alias, str) or len(alias) > 1000 for alias in row[4])):
+            raise ValueError('Invalid geographic city reference')
+        identifiers.add(row[0])
+        names += len(row[4]) + 1
+        if names > 2000000:
+            raise ValueError('Geographic reference exceeds its name limit')
+    if (any(not isinstance(state, str) or not 1 <= len(state) <= 1000 for state in states) or
+            len(set(states)) != len(states)):
+        raise ValueError('Invalid geographic state reference')
+
+
+def _load_reference(path=None):
+    path = REFERENCE_PATH if path is None else Path(path)
+    with path.open('rb') as stream:
+        packed = stream.read(MAX_REFERENCE_COMPRESSED_BYTES + 1)
+    if len(packed) > MAX_REFERENCE_COMPRESSED_BYTES:
+        raise ValueError('Compressed geographic reference exceeds its size limit')
+    with gzip.GzipFile(fileobj=BytesIO(packed), mode='rb') as stream:
+        raw = stream.read(MAX_REFERENCE_BYTES + 1)
+    if len(raw) > MAX_REFERENCE_BYTES:
+        raise ValueError('Geographic reference exceeds its size limit')
+    value = json.loads(raw)
+    _validate_reference(value)
+    return value
 
 
 def normalized(value):
@@ -15,24 +79,23 @@ def normalized(value):
 @lru_cache(maxsize=1)
 def geography():
     """Build one bounded dataset index per process, outside per-row SQL work."""
-    source=GeonamesCache(min_city_population=500)
+    reference=_load_reference()
     countries={}
-    for code,country in source.get_countries().items():
-        for alias in (code,country['iso3'],country['name']):
+    for code,iso3,country_name in reference['countries']:
+        for alias in (code,iso3,country_name):
             countries[normalized(alias)]=code
     for alias,code in {'uk':'GB','usa':'US','u.s.a.':'US','u.s.':'US','uae':'AE','south korea':'KR','north korea':'KP','russia':'RU','vietnam':'VN','czech republic':'CZ','turkey':'TR','bharat':'IN'}.items():
         countries[alias]=code
     cities={}
     city_countries={}
     us_state_cities={}
-    for identifier,city in source.get_cities().items():
-        identifier=int(identifier)
-        city_countries[identifier]=city['countrycode']
-        if city['countrycode']=='US':
-            us_state_cities.setdefault(city['admin1code'].casefold(),set()).add(identifier)
-        for alias in (city['name'],*city['alternatenames']):
+    for identifier,city_name,country_code,admin1code,alternate_names in reference['cities']:
+        city_countries[identifier]=country_code
+        if country_code=='US':
+            us_state_cities.setdefault(admin1code.casefold(),set()).add(identifier)
+        for alias in (city_name,*alternate_names):
             name=normalized(alias)
-            if name and (len(name)>=3 or alias==city['name']):
+            if name and (len(name)>=3 or alias==city_name):
                 previous=cities.get(name)
                 if previous is None:
                     cities[name]=identifier
@@ -41,7 +104,7 @@ def geography():
                         cities[name]=(previous,identifier)
                 elif identifier not in previous:
                     cities[name]=(*previous,identifier)
-    regions={normalized(state['name']):'US' for state in source.get_us_states().values()}
+    regions={normalized(state):'US' for state in reference['us_states']}
     for name in INDIAN_STATES:
         regions[name]='IN'
     return countries,cities,city_countries,regions,us_state_cities
