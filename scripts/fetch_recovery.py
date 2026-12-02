@@ -163,8 +163,11 @@ def run_round(client, deadline, stop, *, path=STATE_PATH):
         synchronize(conn, client.call('companies').get('companies'))
         now = time.time()
         # Saved deadlines may have been persisted by a worker with a longer interval.
+        # Recover due failures/uncertain transfers before routine saved refreshes.
+        # Each company still gets at most one attempt in this bounded round.
         rows = conn.execute("""SELECT company_id FROM feeds WHERE status<>'inactive'
-            AND (due<=? OR (status='saved' AND last_success<=?)) ORDER BY due,company_id""",
+            AND (due<=? OR (status='saved' AND last_success<=?))
+            ORDER BY CASE WHEN status IN ('pending','transferring') THEN 0 ELSE 1 END,due,company_id""",
                             (now, now - REFRESH_SECONDS)).fetchall()
         for identity in rows:
             if stop.is_set() or time.monotonic() >= deadline - 120:

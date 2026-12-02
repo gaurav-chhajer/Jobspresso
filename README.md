@@ -1191,6 +1191,13 @@ With a current role profile, an acknowledged complete task avoids another full
 job scan. New postings, descriptions, resume or preference changes, subscriptions,
 verified or re-enabled accounts, role changes, re-enabled companies and reopened
 jobs queue matching again. Explicit company-scoped work still checks its jobs.
+Posting imports check only their changed active jobs against each subscribed
+account's current role profile and preferences before reopening matching. Unrelated
+or ineligible postings and manually closed jobs do not restart a full scan.
+Accounts without a current role profile still queue bootstrap work; all validated
+postings are retained regardless of which accounts currently match them.
+Invalid account matching metadata is logged and queues review without rejecting
+otherwise valid provider jobs. Posting changes and their queue updates remain atomic.
 Read-only feed receipt requests use the worker's bounded network recovery;
 uncertain uploads retain their original transfer identity for reconciliation.
 Title scans reuse repeated title matches within a bounded request-local cache.
@@ -1750,6 +1757,8 @@ scheduled attempt reads the source again; previously acknowledged jobs remain.
 Timeouts and server errors retain the exact pending request for reconciliation.
 A definitively rejected stale transfer resets accumulated network backoff and
 becomes eligible for a fresh catalog and payload on the next recovery round.
+Due failed or uncertain feeds run before routine refreshes of saved feeds; retry
+cooldowns remain enforced and each feed gets at most one attempt per bounded round.
 Feed uploads allow 30 seconds for connection/upload socket operations and 90
 seconds for response reads, accommodating large batches on slower connections.
 Large feeds retain the existing additive ingestion policy; unseen jobs are not

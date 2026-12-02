@@ -225,7 +225,7 @@ def upsert_jobs(conn, company_id, fetched_jobs, *, additive=False, commit=True):
         if any(job.get('raw_json', {}).get('career_source') != 'yc' for job in fetched_jobs):
             raise ValueError('YC ingestion requires YC source metadata')
     source_company_id = company_id
-    changed_companies = set()
+    changed_jobs_by_company = {}
     changed = []
     # Worker receipts must commit in the same transaction as the job changes.
     if not commit and not conn.in_transaction:
@@ -296,7 +296,7 @@ def upsert_jobs(conn, company_id, fetched_jobs, *, additive=False, commit=True):
                                tuple(previous[3:]) != (job['title'], job.get('location'), job.get('department'), job.get('url')))
             if listing_changed:
                 changed.append(job['external_id'])
-                changed_companies.add(company_id)
+                changed_jobs_by_company.setdefault(company_id, []).append(job['external_id'])
             if previous and listing_changed:
                 conn.execute("UPDATE scores SET is_stale=1 WHERE job_id=?", (previous[0],))
             conn.execute(
@@ -321,9 +321,11 @@ def upsert_jobs(conn, company_id, fetched_jobs, *, additive=False, commit=True):
         elif mode == 'snapshot':
             conn.execute("UPDATE jobs SET is_active=0 WHERE company_id=?", (company_id,))
         snapshot = {job["external_id"]: json.dumps(job.get("raw_json", {})) for job in fetched_jobs}
-        if changed or mode == 'snapshot' and snapshot != previous_snapshot:
-            for target in changed_companies or {source_company_id}:
-                matching_tasks.enqueue_company(conn, target, datetime.now(timezone.utc))
+        if changed:
+            for target, identifiers in changed_jobs_by_company.items():
+                matching_tasks.enqueue_company_jobs(conn, target, identifiers, datetime.now(timezone.utc))
+        elif mode == 'snapshot' and snapshot != previous_snapshot:
+            matching_tasks.enqueue_company(conn, source_company_id, datetime.now(timezone.utc))
     return changed
 
 

@@ -16,6 +16,30 @@ from tests import test_cloud_worker
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_due_recovery_precedes_an_older_saved_refresh(self):
+        self.setup_recovery()
+        companies = [c for c in self.call('companies').json['companies'] if c['id'] in (1, 2)]
+        original_call = self.hosted.call
+
+        def call(route, data=None):
+            return {'companies': companies} if route == 'companies' else original_call(route, data)
+
+        with closing(recovery.connect(self.path)) as conn:
+            recovery.synchronize(conn, companies)
+            with conn:
+                conn.execute("UPDATE feeds SET status='saved',last_success=0,due=0 WHERE company_id=1")
+                conn.execute("UPDATE feeds SET status='pending',error='Timeout',due=900 WHERE company_id=2")
+        order = []
+
+        def download(company, deadline, stop):
+            order.append(company['id'])
+            return self.jobs
+
+        with patch.object(self.hosted, 'call', side_effect=call), \
+                patch.object(worker, '_download_company', side_effect=download):
+            self.run_round()
+        self.assertEqual(order, [2, 1])
+
     setUp = test_cloud_worker.CloudEndpointTests.setUp
     call = test_cloud_worker.CloudEndpointTests.call
 

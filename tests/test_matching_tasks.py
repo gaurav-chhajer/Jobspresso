@@ -14,6 +14,92 @@ NOW = datetime(2026, 10, 8, tzinfo=timezone.utc)
 
 
 class MatchingTaskTests(unittest.TestCase):
+    def test_unrelated_or_ineligible_postings_do_not_reopen_completed_work(self):
+        import json
+        from backend import role_titles
+        from tests.test_cloud_worker import title_profile
+        self.prepare()
+        self.conn.execute('UPDATE accounts SET is_admin=1 WHERE user_id=1')
+        self.conn.execute('UPDATE users SET preferences_json=? WHERE id=1',
+                          (json.dumps(dict(admin_india_only=True)),))
+        user = self.conn.execute('SELECT * FROM users WHERE id=1').fetchone()
+        role_titles.save(self.conn, user, title_profile())
+        self.enqueue()
+        self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+        self.conn.commit()
+        revision = self.task()['revision']
+        for identifier, title, location in [('unrelated', 'Translator', 'India'),
+                                             ('foreign', 'Software Engineer', 'New York, USA')]:
+            runner.pipeline.upsert_jobs(self.conn, 1, [dict(external_id=identifier, title=title,
+                location=location, raw_json={'content': 'Python job'})], additive=True)
+            self.assertEqual(self.task()['status'], 'complete')
+            self.assertEqual(self.task()['revision'], revision)
+        runner.pipeline.upsert_jobs(self.conn, 1, [dict(external_id='foreign', title='Software Engineer',
+            location='Bengaluru, India', raw_json={'content': 'Python job'})], additive=True)
+        self.assertEqual(self.task()['status'], 'pending')
+        self.assertEqual(self.task()['revision'], revision + 1)
+
+    def test_missing_profile_still_queues_bootstrap_with_tuple_sqlite_rows(self):
+        self.prepare()
+        self.conn.row_factory = None
+        try:
+            runner.pipeline.upsert_jobs(self.conn, 1, [dict(external_id='bootstrap',
+                title='Translator', location='Canada', raw_json={'content': 'Job description'})], additive=True)
+        finally:
+            self.conn.row_factory = sqlite3.Row
+        self.assertEqual(self.task()['status'], 'pending')
+
+    def test_invalid_matching_profile_keeps_jobs_and_queues_review(self):
+        from backend import role_titles
+        from tests.test_cloud_worker import title_profile
+        self.prepare()
+        user = self.conn.execute('SELECT * FROM users WHERE id=1').fetchone()
+        role_titles.save(self.conn, user, title_profile())
+        self.conn.execute("UPDATE resume_role_titles SET profile_json='{}' WHERE user_id=1")
+        self.conn.commit()
+        with self.assertLogs('backend.matching_tasks', level='WARNING') as logs:
+            runner.pipeline.upsert_jobs(self.conn, 1, [dict(external_id='review-profile',
+                title='Translator', location='Canada', raw_json={'content': 'Job description'})], additive=True)
+        self.assertEqual(self.task()['status'], 'pending')
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM jobs WHERE external_id='review-profile'").fetchone()[0], 1)
+        self.assertIn('matching queued', ' '.join(logs.output))
+
+    def test_large_changed_posting_set_queues_once_across_bounded_queries(self):
+        self.prepare()
+        jobs = [dict(external_id='bulk-' + str(index), title='Software Engineer',
+                     location='India', raw_json={'content': 'Python job'}) for index in range(1100)]
+        runner.pipeline.upsert_jobs(self.conn, 1, jobs, additive=True)
+        revision = self.task()['revision']
+        self.assertEqual(self.task()['status'], 'pending')
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM jobs WHERE external_id LIKE 'bulk-%'").fetchone()[0], 1100)
+        runner.pipeline.upsert_jobs(self.conn, 1, jobs, additive=True)
+        self.assertEqual(self.task()['revision'], revision)
+
+    def test_manually_closed_posting_refresh_does_not_reopen_matching(self):
+        self.prepare()
+        jobs = self.fetched(dict(id=1))
+        runner.pipeline.upsert_jobs(self.conn, 1, jobs)
+        self.conn.execute('UPDATE jobs SET admin_closed=1,is_active=0 WHERE company_id=1')
+        self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+        self.conn.commit()
+        revision = self.task()['revision']
+        runner.pipeline.upsert_jobs(self.conn, 1, jobs)
+        self.assertEqual(self.task()['status'], 'complete')
+        self.assertEqual(self.task()['revision'], revision)
+        self.assertEqual(self.conn.execute('SELECT is_active FROM jobs WHERE company_id=1').fetchone()[0], 0)
+
+    def test_inactive_company_updates_do_not_reopen_matching(self):
+        self.prepare()
+        self.enqueue()
+        self.conn.execute("UPDATE matching_tasks SET status='complete' WHERE user_id=1")
+        self.conn.execute('UPDATE companies SET active=0 WHERE id=1')
+        self.conn.commit()
+        revision = self.task()['revision']
+        runner.pipeline.upsert_jobs(self.conn, 1, [dict(external_id='inactive-source',
+            title='Software Engineer', location='India', raw_json={'content': 'Python job'})], additive=True)
+        self.assertEqual(self.task()['status'], 'complete')
+        self.assertEqual(self.task()['revision'], revision)
+
     setUp = test_pipeline.PipelineTests.setUp
     prepare = test_pipeline.PipelineTests.prepare
     fetched = test_pipeline.PipelineTests.fetched

@@ -106,7 +106,7 @@ class PipelineTests(unittest.TestCase):
         self.conn.execute("UPDATE companies SET career_source='wipro' WHERE id=1")
         self.conn.commit()
         posting = self.fetched(dict(id=1))[0]
-        with patch.object(pipeline.matching_tasks, 'enqueue_company') as enqueue:
+        with patch.object(pipeline.matching_tasks, 'enqueue_company_jobs') as enqueue:
             self.assertEqual(pipeline.upsert_jobs(self.conn, 1, [posting, dict(posting)]), ['1'])
             self.assertEqual(enqueue.call_count, 1)
             self.assertEqual(pipeline.upsert_jobs(self.conn, 1, [posting]), [])

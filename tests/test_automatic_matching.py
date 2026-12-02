@@ -131,7 +131,7 @@ class AutomaticMatchingTests(unittest.TestCase):
     def test_posting_queue_failure_rolls_back_snapshot(self):
         self.prepare()
         before = self.conn.execute('SELECT * FROM jobs ORDER BY id').fetchall()
-        with patch.object(matching_tasks, 'enqueue_company', side_effect=ValueError('Queue failed')):
+        with patch.object(matching_tasks, 'enqueue_company_jobs', side_effect=ValueError('Queue failed')):
             with self.assertRaises(ValueError):
                 runner.pipeline.upsert_jobs(self.conn, 1, self.fetched({'id': 1}))
         self.assertEqual(self.conn.execute('SELECT * FROM jobs ORDER BY id').fetchall(), before)
