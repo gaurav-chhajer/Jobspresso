@@ -1210,6 +1210,11 @@ imports or index changes, refresh SQLite planner statistics during a maintenance
 pause (`ANALYZE jobs; ANALYZE scores;`). Missing statistics can cause bounded job-ID
 queries to probe the company index repeatedly instead of using primary-key lookups.
 
+Netflix listing requests use the official frontend's ordinary-search query with
+empty `recommended` and `profile` fields and the published `sort_by=new` order.
+Default relevance pages can change advertised counts and repeat job IDs.
+Count consistency and distinct-ID coverage checks still reject incomplete passes.
+
 Location matching reads `backend/location_reference.json.gz`, a bounded, offline
 projection of the GeoNames reference distributed by geonamescache 3.0.2. It retains
 252 countries, 234,908 cities, all 1,418,691 original city names/alternate names,

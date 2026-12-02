@@ -169,6 +169,29 @@ class CareerSourceTests(unittest.TestCase):
             finally:
                 feed.close()
 
+    def test_netflix_uses_ordinary_search_without_default_recommendations(self):
+        def response(path, *, params):
+            first = params['start'] == 0
+            ordinary = (params.get('recommended') == '' and params.get('profile') == ''
+                        and params.get('sort_by') == 'new')
+            return dict(count=2 if ordinary or not first else 3,
+                        positions=[dict(id=101 if first else 102, name='Software Engineer', locations=['India'])])
+        with patch.object(sources.Feed, 'json', side_effect=response) as request:
+            rows = sources.fetch('netflix', require_complete=True)
+        self.assertEqual([row['external_id'] for row in rows], ['101', '102'])
+        self.assertEqual([call.kwargs['params'] for call in request.call_args_list],
+                         [dict(domain='netflix.com', start=start, num=10, recommended='', profile='', sort_by='new')
+                          for start in (0, 1)])
+
+    def test_netflix_ordinary_search_still_rejects_count_drift_and_repeated_ids(self):
+        def page(identifier, count):
+            return dict(count=count, positions=[dict(id=identifier, name='Software Engineer', locations=['India'])])
+        for pages, message in (([page(101, 2), page(102, 3)], 'count changed'),
+                               ([page(101, 2), page(101, 2)], 'Repeated pagination')):
+            with self.subTest(message=message), patch.object(sources.Feed, 'json', side_effect=pages):
+                with self.assertRaisesRegex(ValueError, message):
+                    sources.fetch('netflix', require_complete=True)
+
     def test_google_uses_official_date_order_for_every_page(self):
         def page(identifier):
             return ('<span class="SWhIm">2</span> jobs matched'

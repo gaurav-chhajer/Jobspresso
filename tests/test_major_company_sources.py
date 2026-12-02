@@ -198,7 +198,8 @@ class MajorCompanySourceTests(unittest.TestCase):
         pages = [dict(count=2, positions=[item]), dict(count=2, positions=[dict(item, id=124)])]
         with patch.object(sources.Feed, 'json', side_effect=pages) as request:
             jobs = sources.fetch('netflix')
-        self.assertEqual(request.call_args.kwargs['params'], dict(domain='netflix.com', start=1, num=10))
+        self.assertEqual(request.call_args.kwargs['params'],
+                         dict(domain='netflix.com', start=1, num=10, recommended='', profile='', sort_by='new'))
         self.assertEqual(jobs[0]['url'], 'https://explore.jobs.netflix.net/careers/job/123')
         for changed in (dict(item, id='../123'), dict(item, locations='India')):
             with patch.object(sources.Feed, 'json', return_value=dict(count=1, positions=[changed])):

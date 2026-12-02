@@ -1011,7 +1011,12 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
                                  origin + path, version=item.get('postedTs'), department=item.get('department')))
         elif kind == 'eightfold':
             domain = {'hsbc': 'hsbc.com', 'netflix': 'netflix.com', 'symetra': 'symetra.com'}[key]
-            payload = feed.json('/api/apply/v2/jobs', params=dict(domain=domain, start=len(rows), num=10))
+            query = dict(domain=domain, start=len(rows), num=10)
+            if key == 'netflix':
+                # Use the official ordinary-search and date-order options;
+                # default relevance pages can change counts and repeat IDs.
+                query.update(recommended='', profile='', sort_by='new')
+            payload = feed.json('/api/apply/v2/jobs', params=query)
             count, items = total(payload['count']), payload['positions']
             batch = []
             for item in items:
