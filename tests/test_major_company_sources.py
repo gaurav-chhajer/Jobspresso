@@ -195,13 +195,21 @@ class MajorCompanySourceTests(unittest.TestCase):
 
     def test_netflix_pagination_and_invalid_locations(self):
         item = dict(id=123, name='Engineer', locations=['Mumbai,India'], t_update=100)
-        pages = [dict(count=2, positions=[item]), dict(count=2, positions=[dict(item, id=124)])]
-        with patch.object(sources.Feed, 'json', side_effect=pages) as request:
+        pages = iter([dict(count=2, positions=[item]), dict(count=2, positions=[dict(item, id=124)]),
+                      dict(count=2, positions=[]), dict(count=2, positions=[item])])
+        sitemap = ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+                   ''.join('<url><loc>https://explore.jobs.netflix.net/careers/job/' + str(identifier) +
+                           '-engineer</loc></url>' for identifier in (123, 124)) + '</urlset>')
+        def response(path, *, params):
+            return {'123': True, '124': True} if path.endswith('/open') else next(pages)
+        with patch.object(sources.Feed, 'json', side_effect=response) as request, \
+                patch.object(sources.Feed, 'request', return_value=sitemap):
             jobs = sources.fetch('netflix')
         self.assertEqual(request.call_args.kwargs['params'],
-                         dict(domain='netflix.com', start=1, num=10, recommended='', profile='', sort_by='new'))
+                         dict(domain='netflix.com', start=0, num=10, recommended='', profile='', sort_by='new'))
         self.assertEqual(jobs[0]['url'], 'https://explore.jobs.netflix.net/careers/job/123')
-        for changed in (dict(item, id='../123'), dict(item, locations='India')):
+        for changed in (dict(item, id='../123'), dict(item, locations='India'), dict(item, department={}),
+                        dict(item, id=10**20)):
             with patch.object(sources.Feed, 'json', return_value=dict(count=1, positions=[changed])):
                 with self.assertRaises(ValueError):
                     sources.fetch('netflix')

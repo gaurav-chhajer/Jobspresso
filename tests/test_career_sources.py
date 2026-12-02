@@ -171,26 +171,173 @@ class CareerSourceTests(unittest.TestCase):
 
     def test_netflix_uses_ordinary_search_without_default_recommendations(self):
         def response(path, *, params):
+            if path.endswith('/open'):
+                return {identifier: True for identifier in params['pids'].split(',')}
             first = params['start'] == 0
             ordinary = (params.get('recommended') == '' and params.get('profile') == ''
                         and params.get('sort_by') == 'new')
-            return dict(count=2 if ordinary or not first else 3,
-                        positions=[dict(id=101 if first else 102, name='Software Engineer', locations=['India'])])
-        with patch.object(sources.Feed, 'json', side_effect=response) as request:
+            return dict(count=2 if ordinary or not first else 3, positions=[] if params['start'] >= 2 else
+                        [dict(id=101 if first else 102, name='Software Engineer', locations=['India'])])
+        with patch.object(sources.Feed, 'json', side_effect=response) as request, \
+                patch.object(sources.Feed, 'request', return_value=self.netflix_sitemap(101, 102)):
             rows = sources.fetch('netflix', require_complete=True)
         self.assertEqual([row['external_id'] for row in rows], ['101', '102'])
-        self.assertEqual([call.kwargs['params'] for call in request.call_args_list],
+        self.assertEqual([call.kwargs['params'] for call in request.call_args_list
+                          if call.args[0] == '/api/apply/v2/jobs'],
                          [dict(domain='netflix.com', start=start, num=10, recommended='', profile='', sort_by='new')
-                          for start in (0, 1)])
+                          for start in (0, 1, 2, 0)])
 
-    def test_netflix_ordinary_search_still_rejects_count_drift_and_repeated_ids(self):
-        def page(identifier, count):
-            return dict(count=count, positions=[dict(id=identifier, name='Software Engineer', locations=['India'])])
-        for pages, message in (([page(101, 2), page(102, 3)], 'count changed'),
-                               ([page(101, 2), page(101, 2)], 'Repeated pagination')):
-            with self.subTest(message=message), patch.object(sources.Feed, 'json', side_effect=pages):
-                with self.assertRaisesRegex(ValueError, message):
+    @staticmethod
+    def netflix_sitemap(*identifiers):
+        return ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+                ''.join('<url><loc>https://explore.jobs.netflix.net/careers/job/' + str(identifier) +
+                        '-engineer</loc></url>' for identifier in identifiers) + '</urlset>')
+
+    @staticmethod
+    def netflix_page(*identifiers, count=2):
+        return dict(count=count, positions=[dict(id=identifier, name='Software Engineer', locations=['India'])
+                                            for identifier in identifiers])
+
+    @staticmethod
+    def netflix_exact_record(identifier=102):
+        return {'@type': 'JobPosting', 'title': 'Software Engineer', 'description': '<p>Build software.</p>',
+                'url': 'https://explore.jobs.netflix.net/careers/job/' + str(identifier) + '-engineer',
+                'hiringOrganization': {'name': 'Netflix'}, 'employmentType': 'FULL_TIME',
+                'jobLocation': {'address': {'addressLocality': 'Pune',
+                                           'addressCountry': {'@type': 'Country', 'name': 'IN'}}}}
+
+    def netflix_reconciliation(self, pages, statuses, sitemap=None, exact=None):
+        pages = iter(pages)
+        def response(path, *, params):
+            if path.endswith('/open'):
+                return {identifier: statuses[identifier] for identifier in params['pids'].split(',')}
+            return next(pages)
+        def text(path, **kwargs):
+            if path.startswith('/careers/sitemap.xml'):
+                return self.netflix_sitemap(101, 102) if sitemap is None else sitemap
+            return '<script type="application/ld+json">' + json.dumps(
+                self.netflix_exact_record() if exact is None else exact) + '</script>'
+        with patch.object(sources.Feed, 'json', side_effect=response), \
+                patch.object(sources.Feed, 'request', side_effect=text):
+            return sources.fetch('netflix', require_complete=True)
+
+    def test_netflix_recovers_the_missing_active_id_after_repeated_pagination(self):
+        rows = self.netflix_reconciliation(
+            [self.netflix_page(101, count=3), self.netflix_page(101), self.netflix_page(), self.netflix_page(101)],
+            {'101': True, '102': True})
+        self.assertEqual([row['external_id'] for row in rows], ['101', '102'])
+        self.assertEqual(rows[1]['location'], 'Pune, IN')
+        self.assertIn('Build software', rows[1]['raw_json']['descriptionHtml'])
+
+    def test_netflix_excludes_only_independently_confirmed_closed_ids(self):
+        rows = self.netflix_reconciliation(
+            [self.netflix_page(101, 103), self.netflix_page(102), self.netflix_page(), self.netflix_page(101)],
+            {'101': True, '102': True, '103': False}, sitemap=self.netflix_sitemap(101, 102, 103))
+        self.assertEqual([row['external_id'] for row in rows], ['101', '102'])
+
+    def test_netflix_accepts_official_percent_encoded_title_slugs_but_not_bad_escapes(self):
+        sitemap = self.netflix_sitemap(101, 102).replace('-engineer', '-engineer-%E2%80%94-platform')
+        record = self.netflix_exact_record()
+        record['url'] += '-%E2%80%94-platform'
+        rows = self.netflix_reconciliation(
+            [self.netflix_page(101), self.netflix_page(), self.netflix_page(101)],
+            {'101': True, '102': True}, sitemap=sitemap, exact=record)
+        self.assertEqual(len(rows), 2)
+        with self.assertRaises(ValueError):
+            self.netflix_reconciliation([self.netflix_page(101), self.netflix_page()],
+                                        {'101': True, '102': True}, sitemap=sitemap.replace('%E2', '%Q2'))
+
+    def test_netflix_still_rejects_unreconciled_inventory_and_new_first_page_ids(self):
+        for final in (self.netflix_page(101, count=3), self.netflix_page(104)):
+            with self.subTest(final=final), self.assertRaisesRegex(ValueError, 'disagrees'):
+                self.netflix_reconciliation(
+                    [self.netflix_page(101, 102), self.netflix_page(), final], {'101': True, '102': True})
+
+    def test_netflix_rejects_bad_sitemaps_and_wrong_host_without_recovery(self):
+        for sitemap in ('bad XML', '<urlset/>', self.netflix_sitemap(102).replace('explore.jobs.netflix.net', 'evil.test')):
+            with self.subTest(sitemap=sitemap), self.assertRaises(ValueError):
+                self.netflix_reconciliation([self.netflix_page(101), self.netflix_page()],
+                                            {'101': True, '102': True}, sitemap=sitemap)
+
+    def test_netflix_exact_recovery_requires_identity_employer_description_and_location(self):
+        valid = self.netflix_exact_record()
+        for change in (dict(url='https://evil.test/careers/job/102'),
+                       dict(url='https://explore.jobs.netflix.net/careers/job/999-engineer'),
+                       dict(hiringOrganization={'name': 'Other'}), dict(description=''), dict(employmentType=0),
+                       dict(jobLocation={'address': {'addressCountry': {'name': None}}})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.netflix_reconciliation([self.netflix_page(101), self.netflix_page()],
+                                            {'101': True, '102': True}, exact=dict(valid, **change))
+
+    def test_netflix_requires_exact_boolean_statuses_and_stable_final_status(self):
+        for bad in ({'101': True}, {'101': True, '102': 1}):
+            pages = iter([self.netflix_page(101, 102), self.netflix_page()])
+            def response(path, *, params):
+                return bad if path.endswith('/open') else next(pages)
+            with self.subTest(bad=bad), patch.object(sources.Feed, 'json', side_effect=response), \
+                    patch.object(sources.Feed, 'request', return_value=self.netflix_sitemap(101, 102)):
+                with self.assertRaisesRegex(ValueError, 'open-status'):
                     sources.fetch('netflix', require_complete=True)
+        pages = iter([self.netflix_page(101, 102), self.netflix_page()])
+        statuses = iter([{'101': True, '102': True}, {'101': True, '102': False}])
+        def changing(path, *, params):
+            return next(statuses) if path.endswith('/open') else next(pages)
+        with patch.object(sources.Feed, 'json', side_effect=changing), \
+                patch.object(sources.Feed, 'request', return_value=self.netflix_sitemap(101, 102)):
+            with self.assertRaisesRegex(ValueError, 'changed during'):
+                sources.fetch('netflix', require_complete=True)
+
+    def test_netflix_recovery_and_pagination_are_bounded(self):
+        with patch.object(sources, 'NETFLIX_MAX_EXACT_RECOVERIES', 0):
+            with self.assertRaisesRegex(ValueError, 'recovery limit'):
+                self.netflix_reconciliation([self.netflix_page(101), self.netflix_page()],
+                                            {'101': True, '102': True})
+        with patch.object(sources, 'MAX_PAGES', 2), \
+                patch.object(sources.Feed, 'json', return_value=self.netflix_page(101)) as request:
+            with self.assertRaisesRegex(ValueError, 'pagination limit'):
+                sources.fetch('netflix', require_complete=True)
+        self.assertEqual(request.call_count, 2)
+
+    def test_netflix_status_batches_and_empty_inventory_are_bounded(self):
+        feed = MagicMock()
+        feed.json.side_effect = lambda path, params: {identifier: True for identifier in params['pids'].split(',')}
+        self.assertEqual(len(sources._netflix_open_status(feed, {str(i) for i in range(1, 206)})), 205)
+        self.assertEqual([len(call.kwargs['params']['pids'].split(',')) for call in feed.json.call_args_list],
+                         [100, 100, 5])
+        self.assertEqual(self.netflix_reconciliation(
+            [self.netflix_page(count=0), self.netflix_page(count=0)], {}, sitemap=self.netflix_sitemap()), [])
+
+    def test_netflix_conflicting_observations_require_an_exact_official_page(self):
+        changed = self.netflix_page(101, 102)
+        changed['positions'][0]['name'] = 'Changed Software Engineer'
+        rows = self.netflix_reconciliation(
+            [self.netflix_page(101), changed, self.netflix_page(), self.netflix_page(101)],
+            {'101': True, '102': True}, exact=self.netflix_exact_record(101))
+        self.assertIn('descriptionHtml', rows[0]['raw_json'])
+        self.assertEqual(rows[0]['title'], 'Software Engineer')
+
+    def test_netflix_reconciliation_stops_between_status_batches_and_closes_session(self):
+        for cancelled in (True, False):
+            stop, clock = threading.Event(), [0]
+            def request(url, data, params, remaining):
+                if url.endswith('/open'):
+                    if cancelled:
+                        stop.set()
+                    else:
+                        clock[0] = 200
+                    return json.dumps({params['pids']: True})
+                if '/sitemap.xml' in url:
+                    return self.netflix_sitemap(101, 102)
+                return json.dumps(self.netflix_page(101, 102) if params['start'] == 0 else self.netflix_page())
+            with self.subTest(cancelled=cancelled), patch.object(sources.requests, 'Session') as session, \
+                    patch.object(sources.Feed, '_request_once', side_effect=request) as reads, \
+                    patch.object(sources, 'NETFLIX_STATUS_BATCH', 1), \
+                    patch.object(sources.time, 'monotonic', side_effect=lambda: clock[0]):
+                with self.assertRaisesRegex(RuntimeError if cancelled else ValueError,
+                                            'stopped' if cancelled else 'time budget'):
+                    sources.fetch('netflix', deadline=100, require_complete=True, stop=stop)
+            self.assertEqual(reads.call_count, 4)
+            session.return_value.close.assert_called_once()
 
     def test_google_uses_official_date_order_for_every_page(self):
         def page(identifier):

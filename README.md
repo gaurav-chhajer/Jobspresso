@@ -1213,7 +1213,14 @@ queries to probe the company index repeatedly instead of using primary-key looku
 Netflix listing requests use the official frontend's ordinary-search query with
 empty `recommended` and `profile` fields and the published `sort_by=new` order.
 Default relevance pages can change advertised counts and repeat job IDs.
-Count consistency and distinct-ID coverage checks still reject incomplete passes.
+Paginated observations are reconciled with the official job sitemap and exact,
+boolean open-status responses in batches of 100 IDs. Only explicitly closed IDs
+are excluded. Missing active IDs or conflicting observations require validated
+official job pages, with at most 100 exact-page recoveries per pass. Final status
+responses must remain unchanged, and the active-ID inventory must match both the
+final advertised count and its first-page IDs. An unreconciled pass still fails;
+Netflix does not use the additive incomplete-coverage policy. Existing request,
+page, inventory, response-size, cancellation and deadline limits still apply.
 
 Location matching reads `backend/location_reference.json.gz`, a bounded, offline
 projection of the GeoNames reference distributed by geonamescache 3.0.2. It retains

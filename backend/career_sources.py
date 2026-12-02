@@ -22,6 +22,8 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_LISTINGS = 10000
 MAX_PAGES = 1000
 MAX_DESCRIPTION = 250000
+NETFLIX_STATUS_BATCH = 100
+NETFLIX_MAX_EXACT_RECOVERIES = 100
 LEVER_PAGE_SIZE = 100
 CONNECT_TIMEOUT_SECONDS = 15
 READ_TIMEOUT_SECONDS = 60
@@ -573,9 +575,158 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None, stop=Non
         feed.close()
 
 
+def _netflix_open_status(feed, identifiers):
+    statuses = {}
+    identifiers = sorted(identifiers)
+    for offset in range(0, len(identifiers), NETFLIX_STATUS_BATCH):
+        batch = identifiers[offset:offset + NETFLIX_STATUS_BATCH]
+        value = feed.json('/api/apply/v2/jobs/open',
+                          params=dict(domain='netflix.com', pids=','.join(batch)))
+        if set(value) != set(batch) or any(type(opened) is not bool for opened in value.values()):
+            raise ValueError('Netflix open-status inventory is incomplete or invalid')
+        statuses.update(value)
+    return statuses
+
+
+def _netflix_exact_listing(feed, identifier):
+    record = structured_job(feed.request('/careers/job/' + identifier))
+    url = record.get('url')
+    parsed = urlsplit(url) if isinstance(url, str) else None
+    employer = record.get('hiringOrganization')
+    if (parsed is None or len(url) > 4000 or any(ord(char) < 33 for char in url) or
+            parsed.scheme != 'https' or parsed.netloc != urlsplit(feed.origin).netloc or
+            re.search(r'%(?![0-9a-fA-F]{2})', parsed.path) or
+            not re.fullmatch('/careers/job/' + identifier + r'(?:-[^/\\]+)?/?', parsed.path) or
+            not isinstance(employer, dict) or employer.get('name') != 'Netflix'):
+        raise ValueError('Netflix exact posting identity changed')
+    description = record.get('description')
+    if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION:
+        raise ValueError('Netflix exact posting description is unavailable')
+    places = record.get('jobLocation') or []
+    places = [places] if isinstance(places, dict) else places
+    if not isinstance(places, list) or len(places) > 50:
+        raise ValueError('Netflix exact posting locations are invalid')
+    locations = []
+    for place in places:
+        address = place.get('address') if isinstance(place, dict) else None
+        if not isinstance(address, dict):
+            raise ValueError('Netflix exact posting address is invalid')
+        parts = []
+        for field in ('addressLocality', 'addressRegion', 'addressCountry'):
+            value = address.get(field)
+            if field == 'addressCountry' and isinstance(value, dict):
+                value = value.get('name')
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError('Netflix exact posting country is invalid')
+            if value is not None:
+                if not isinstance(value, str) or len(value) > 1000:
+                    raise ValueError('Netflix exact posting location text is invalid')
+                if value.strip():
+                    parts.append(value.strip())
+        if parts:
+            locations.append(', '.join(parts))
+    employment = record.get('employmentType')
+    if isinstance(employment, list) and all(isinstance(value, str) for value in employment):
+        employment = ', '.join(employment)
+    if employment is not None and (not isinstance(employment, str) or len(employment) > 200):
+        raise ValueError('Netflix exact posting employment type is invalid')
+    return job('netflix', identifier, record.get('title'), '; '.join(locations) or None,
+               feed.origin + '/careers/job/' + identifier,
+               version=hashlib.sha256(description.encode()).hexdigest(), description=description,
+               employment=employment)
+
+
+def _netflix_listings(feed):
+    """Reconcile observed pages with independently confirmed active posting IDs."""
+    query = dict(domain='netflix.com', num=10, recommended='', profile='', sort_by='new')
+    found, conflicts, offset, counts = {}, set(), 0, set()
+    for page_number in range(MAX_PAGES):
+        payload = feed.json('/api/apply/v2/jobs', params=dict(query, start=offset))
+        count, items = total(payload['count']), payload['positions']
+        counts.add(count)
+        feed.progress.update(page=page_number + 1, expected=count, advertised=count,
+                             batch_rows=len(items) if isinstance(items, list) else None)
+        if not isinstance(items, list) or len(items) > 100:
+            raise ValueError('Netflix career page is invalid')
+        if not items:
+            break
+        for item in items:
+            identifier = item['id']
+            places = item['locations']
+            if type(identifier) is not int or identifier <= 0:
+                raise ValueError('Netflix career identifier is invalid')
+            if not isinstance(places, list) or any(not isinstance(place, str) for place in places):
+                raise ValueError('Netflix career locations are invalid')
+            identifier = str(identifier)
+            department = item.get('department')
+            if len(identifier) > 20 or department is not None and (
+                    not isinstance(department, str) or len(department) > 4000):
+                raise ValueError('Netflix career metadata is invalid')
+            row = job('netflix', identifier, item['name'], '; '.join(places) or None,
+                      feed.origin + '/careers/job/' + identifier, version=item.get('t_update'),
+                      department=department)
+            if identifier in found and found[identifier] != row:
+                conflicts.add(identifier)
+            found[identifier] = row
+        offset += len(items)
+        if offset > MAX_LISTINGS:
+            raise ValueError('Netflix pagination exceeds its inventory limit')
+    else:
+        raise ValueError('Netflix pagination limit reached')
+
+    try:
+        sitemap = ElementTree.fromstring(feed.request(
+            '/careers/sitemap.xml?domain=netflix.com&microsite=netflix.com'))
+    except ElementTree.ParseError as error:
+        raise ValueError('Netflix official sitemap is invalid') from error
+    namespace = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
+    if sitemap.tag != namespace + 'urlset':
+        raise ValueError('Netflix official sitemap has an unexpected shape')
+    identifiers = set(found)
+    for element in sitemap.iter(namespace + 'loc'):
+        url = element.text
+        if not isinstance(url, str) or len(url) > 4000 or any(ord(char) < 33 for char in url):
+            raise ValueError('Netflix sitemap URL is invalid')
+        parsed = urlsplit(url)
+        if parsed.scheme != 'https' or parsed.netloc != urlsplit(feed.origin).netloc:
+            raise ValueError('Netflix sitemap URL left its official host')
+        if parsed.path.rstrip('/') == '/careers':
+            continue
+        match = re.fullmatch(r'/careers/job/([0-9]{1,20})(?:-[^/\\]+)?/?', parsed.path)
+        if match is None or int(match[1]) <= 0 or re.search(r'%(?![0-9a-fA-F]{2})', parsed.path):
+            raise ValueError('Netflix sitemap posting identity is invalid')
+        identifiers.add(match[1])
+        if len(identifiers) > MAX_LISTINGS:
+            raise ValueError('Netflix sitemap exceeds its inventory limit')
+    statuses = _netflix_open_status(feed, identifiers)
+    active = {identifier for identifier, opened in statuses.items() if opened}
+    recover = (active - set(found)) | (conflicts & active)
+    if len(recover) > NETFLIX_MAX_EXACT_RECOVERIES:
+        raise ValueError('Netflix exact posting recovery limit reached')
+    for identifier in sorted(recover):
+        found[identifier] = _netflix_exact_listing(feed, identifier)
+    # A status change during exact-page recovery cannot establish a stable inventory.
+    if _netflix_open_status(feed, identifiers) != statuses:
+        raise ValueError('Netflix active inventory changed during reconciliation')
+    final = feed.json('/api/apply/v2/jobs', params=dict(query, start=0))
+    final_count, first = total(final['count']), final['positions']
+    if (len(active) != final_count or not isinstance(first, list) or len(first) > 100 or
+            any(not isinstance(item, dict) or type(item.get('id')) is not int or
+                str(item['id']) not in active for item in first) or
+            bool(first) != bool(final_count)):
+        raise ValueError('Netflix active inventory disagrees with the final career listing')
+    logging.getLogger(__name__).info(
+        'Netflix active inventory reconciled: active=%s recovered=%s closed=%s advertised_counts=%s',
+        len(active), len(recover), len(identifiers) - len(active), sorted(counts))
+    return [found[identifier] for identifier in sorted(active)]
+
+
 def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None):
     key, kind, origin = feed.key, SOURCES[feed.key][1], feed.origin
     rows = [] if rows is None else rows
+    if key == 'netflix':
+        rows.extend(_netflix_listings(feed))
+        return rows
     expected = None
     workday_offset = len(rows)
     oracle_offset, oracle_slots = 0, 0
@@ -1011,12 +1162,7 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
                                  origin + path, version=item.get('postedTs'), department=item.get('department')))
         elif kind == 'eightfold':
             domain = {'hsbc': 'hsbc.com', 'netflix': 'netflix.com', 'symetra': 'symetra.com'}[key]
-            query = dict(domain=domain, start=len(rows), num=10)
-            if key == 'netflix':
-                # Use the official ordinary-search and date-order options;
-                # default relevance pages can change counts and repeat IDs.
-                query.update(recommended='', profile='', sort_by='new')
-            payload = feed.json('/api/apply/v2/jobs', params=query)
+            payload = feed.json('/api/apply/v2/jobs', params=dict(domain=domain, start=len(rows), num=10))
             count, items = total(payload['count']), payload['positions']
             batch = []
             for item in items:
