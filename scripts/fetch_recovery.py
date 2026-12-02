@@ -88,9 +88,9 @@ def prepare(company, deadline, stop):
     source = company.get('career_source')
     coverage = {'complete': True}
     if source in ADDITIVE_RECONCILIATION_SOURCES:
-        jobs = career_sources.fetch(source, deadline - 120, coverage=coverage)
+        jobs = career_sources.fetch(source, deadline - 120, coverage=coverage, stop=stop)
     else:
-        jobs = (career_sources.fetch(source, deadline - 120, require_complete=True) if source else
+        jobs = (career_sources.fetch(source, deadline - 120, require_complete=True, stop=stop) if source else
                 worker._download_company(company, deadline, stop))
     mode = mode_for_source(source)
     jobs = deduplicate(jobs, mode)

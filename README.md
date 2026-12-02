@@ -1748,7 +1748,9 @@ can be saved while another source is slow. The coordinator alone accesses recove
 SQLite state and hosted receipts/uploads; hosted writes remain serialized. Each
 prepared feed retains the 64 MiB limit and the durable spool retains its 512 MiB
 limit. Stopping prevents further admissions/uploads; already started downloads
-finish within their source deadlines and are journalled for the next run. Scoring remains
+observe cancellation between pages, response chunks and retry waits. Prepared
+results are journalled for the next run; interrupted sources remain due for
+refetching. Individual socket timeouts still bound in-flight requests. Scoring remains
 independent, and web discovery retains the local worker's hourly cadence.
 
 Apply additive migration `064_feed_transfer_receipts.sql` after a verified

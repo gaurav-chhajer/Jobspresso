@@ -1,6 +1,7 @@
 """Offline verification of public feed shapes and snapshot safety."""
 
 import json
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -10,6 +11,78 @@ from backend import career_sources as sources
 
 
 class CareerSourceTests(unittest.TestCase):
+    def test_cancelled_source_does_not_start_listing_and_closes_session(self):
+        stop = threading.Event()
+        stop.set()
+        with patch.object(sources.requests, 'Session') as session, \
+                patch.object(sources, '_listings') as listings:
+            with self.assertRaisesRegex(RuntimeError, 'stopped'):
+                sources.fetch('wipro', stop=stop)
+        listings.assert_not_called()
+        session.return_value.request.assert_not_called()
+        session.return_value.close.assert_called_once()
+        with patch.object(sources.requests, 'Session') as session:
+            with self.assertRaises(ValueError):
+                sources.fetch('wipro', stop=object())
+        session.assert_not_called()
+
+    def test_cancellation_interrupts_retry_wait_without_replaying(self):
+        response = requests.Response()
+        response.status_code = 429
+        response.headers['Retry-After'] = '300'
+        for error, delay in ((requests.HTTPError(response=response), 300), (requests.Timeout(), 1)):
+            stop = threading.Event()
+            feed = sources.Feed('wipro', 1000, stop=stop)
+            try:
+                def cancel(seconds):
+                    stop.set()
+                    return True
+                with patch.object(feed, '_request_once', side_effect=error) as request, \
+                        patch.object(sources.time, 'monotonic', return_value=0), \
+                        patch.object(stop, 'wait', side_effect=cancel) as waiting:
+                    with self.assertRaisesRegex(RuntimeError, 'stopped'):
+                        feed.request('/jobs')
+                request.assert_called_once()
+                waiting.assert_called_once_with(delay)
+            finally:
+                feed.close()
+
+    def test_cancellation_during_stream_closes_response_without_retry(self):
+        stop = threading.Event()
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 200
+
+        def chunks(size):
+            yield b'{'
+            stop.set()
+            yield b'}'
+
+        response.iter_content.side_effect = chunks
+        feed = sources.Feed('wipro', 1000, stop=stop)
+        try:
+            with patch.object(feed.session, 'request', return_value=response) as request, \
+                    patch.object(sources.time, 'monotonic', return_value=0):
+                with self.assertRaisesRegex(RuntimeError, 'stopped'):
+                    feed.request('/jobs')
+            request.assert_called_once()
+            response.__exit__.assert_called_once()
+        finally:
+            feed.close()
+
+    def test_cancellation_after_listing_does_not_return_a_partial_feed(self):
+        stop = threading.Event()
+
+        def listings(feed, rows, **kwargs):
+            rows.append(dict(external_id='one', title='Engineer', raw_json={}))
+            stop.set()
+
+        with patch.object(sources, '_listings', side_effect=listings), \
+                patch.object(sources.requests, 'Session') as session:
+            with self.assertRaisesRegex(RuntimeError, 'stopped'):
+                sources.fetch('wipro', coverage={}, stop=stop)
+        session.return_value.close.assert_called_once()
+
     def test_salesforce_categories_reconcile_unique_jobs_and_global_count(self):
         def posting(identifier):
             return dict(title='Engineer', externalPath='/job/India/Engineer_' + str(identifier))

@@ -237,7 +237,7 @@ class RecoveryTests(unittest.TestCase):
     def test_partial_observations_save_jobs_without_completing_coverage(self):
         self.setup_reconciliation_source()
         original_active = self.conn.execute('SELECT count(*) FROM jobs WHERE is_active=1').fetchone()[0]
-        def fetch(source, deadline, *, coverage):
+        def fetch(source, deadline, *, coverage, stop):
             coverage['complete'] = False
             return self.jobs
         with patch.object(recovery.career_sources, 'fetch', side_effect=fetch) as downloaded, \
@@ -257,7 +257,7 @@ class RecoveryTests(unittest.TestCase):
     def test_partial_observation_timeout_reconciles_without_reposting_or_refetching(self):
         self.setup_reconciliation_source()
         self.timeout_after_commit = True
-        def fetch(source, deadline, *, coverage):
+        def fetch(source, deadline, *, coverage, stop):
             coverage['complete'] = False
             return self.jobs
         with patch.object(recovery.career_sources, 'fetch', side_effect=fetch) as downloaded:
@@ -345,7 +345,9 @@ class RecoveryTests(unittest.TestCase):
         self.company = dict(self.company, career_source='salesforce')
         with patch.object(recovery.career_sources, 'fetch', side_effect=ValueError()) as fetch:
             self.run_round()
-        fetch.assert_called_once_with('salesforce', 9880, coverage={'complete': True})
+        self.assertEqual(fetch.call_args.args, ('salesforce', 9880))
+        self.assertEqual(fetch.call_args.kwargs['coverage'], {'complete': True})
+        self.assertIsInstance(fetch.call_args.kwargs['stop'], threading.Event)
         self.assertEqual(self.state()['status'], 'pending')
         self.assertEqual(self.posts, [])
 

@@ -12,6 +12,7 @@ import time
 from email.utils import parsedate_to_datetime
 from html import unescape
 from html.parser import HTMLParser
+from threading import Event
 from urllib.parse import quote, urljoin, urlsplit
 from xml.etree import ElementTree
 
@@ -223,12 +224,19 @@ class Page(HTMLParser):
 
 
 class Feed:
-    def __init__(self, key, deadline):
+    def __init__(self, key, deadline, *, stop=None):
         if key not in SOURCES or SOURCES[key][1] == 'blocked':
             raise ValueError('Career source is not verified for automated fetching')
+        if stop is not None and not isinstance(stop, Event):
+            raise ValueError('Career cancellation must be a threading event')
         self.key, self.origin, self.deadline = key, SOURCES[key][2], deadline
+        self.stop = stop
         self.progress = dict(page=None, expected=None, advertised=None, batch_rows=None)
         self.session = requests.Session()
+
+    def check_stopped(self):
+        if self.stop is not None and self.stop.is_set():
+            raise RuntimeError('Career feed stopped; snapshot withheld')
 
     def request(self, path, *, data=None, params=None):
         url = urljoin(self.origin + '/', path)
@@ -241,6 +249,7 @@ class Feed:
         # search POSTs. Never retry certificate failures, permanent HTTP rejections
         # or bad data. Provider cooldowns must fit inside the same fetch deadline.
         for attempt in range(SOURCE_READ_ATTEMPTS):
+            self.check_stopped()
             remaining = self.deadline - time.monotonic()
             if remaining < 1:
                 raise ValueError('Career feed time budget exhausted; snapshot withheld')
@@ -268,14 +277,22 @@ class Feed:
                     raise
                 logging.getLogger(__name__).warning('Career read temporarily unavailable: source=%s status=%s attempt=%s retry_seconds=%s',
                                                    self.key, response.status_code, attempt + 1, delay)
-                time.sleep(delay)
+                if self.stop is None:
+                    time.sleep(delay)
+                else:
+                    self.stop.wait(delay)
+                    self.check_stopped()
             except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
                 delay = 2 ** attempt
                 if attempt == SOURCE_READ_ATTEMPTS - 1 or self.deadline - time.monotonic() <= delay + 1:
                     raise
                 logging.getLogger(__name__).warning('Career read interrupted: source=%s error=%s attempt=%s retry_seconds=%s',
                                                    self.key, type(error).__name__, attempt + 1, delay)
-                time.sleep(delay)
+                if self.stop is None:
+                    time.sleep(delay)
+                else:
+                    self.stop.wait(delay)
+                    self.check_stopped()
 
     def _request_once(self, url, data, params, remaining):
         with self.session.request('POST' if data is not None else 'GET', url,
@@ -288,10 +305,12 @@ class Feed:
                 raise ValueError('Career feed redirected or returned an unexpected status')
             chunks, size = [], 0
             for chunk in response.iter_content(65536):
+                self.check_stopped()
                 size += len(chunk)
                 if size > MAX_BYTES or time.monotonic() >= self.deadline:
                     raise ValueError('Career response exceeded its size or time budget')
                 chunks.append(chunk)
+            self.check_stopped()
             return b''.join(chunks).decode('utf-8')
 
     def json(self, path, **kwargs):
@@ -472,7 +491,7 @@ def apple_location(item):
                                                            place.get('countryName')))) for place in places)) or None
 
 
-def fetch(key, deadline=None, *, require_complete=False, coverage=None):
+def fetch(key, deadline=None, *, require_complete=False, coverage=None, stop=None):
     """Return validated jobs; optional coverage records whether every listing was confirmed."""
     if coverage is not None:
         if not isinstance(coverage, dict):
@@ -480,8 +499,9 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None):
         coverage['complete'] = True
     from backend.job_ingestion import deduplicate, mode_for_source
     mode = mode_for_source(key)
-    feed = Feed(key, deadline if deadline is not None else time.monotonic() + 300)
+    feed = Feed(key, deadline if deadline is not None else time.monotonic() + 300, stop=stop)
     try:
+        feed.check_stopped()
         rows = []
         try:
             if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce') and not require_complete:
@@ -524,6 +544,7 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None):
                 key, len(rows), type(error).__name__, reason, feed.progress['page'],
                 feed.progress['expected'], feed.progress['advertised'], feed.progress['batch_rows'],
                 location, response.status_code if response is not None else 'unavailable')
+        feed.check_stopped()
         if len(rows) > MAX_LISTINGS or mode == 'snapshot' and len({row['external_id'] for row in rows}) != len(rows):
             raise ValueError('Career snapshot is oversized or contains duplicate jobs')
         if feed.progress.get('coverage_incomplete') is True:
