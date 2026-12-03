@@ -14,6 +14,110 @@ from tests import test_admin_integration
 
 class AdminBrowserChecks(test_admin_integration.AdminIntegrationTests):
     # Only browser methods are run by load_tests below; fixture setup is reused.
+    def company_filters(self):
+        root = Path(__file__).resolve().parents[1]
+        output = root / 'tests/artifacts/company-filters'
+        output.mkdir(parents=True, exist_ok=True)
+        self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only) VALUES(?,'lever',?,?,?)",
+                              [('BrowserCo %03d' % i, 'browserco-%d' % i, int(i < 40), int(35 <= i < 40))
+                               for i in range(47)])
+        self.conn.commit()
+        with patch.dict(os.environ, {'PLAYWRIGHT_BROWSERS_PATH': str(root / 'data/browser-binaries')}), sync_playwright() as runtime:
+            browser = runtime.chromium.launch(headless=True)
+            try:
+                context = browser.new_context(service_workers='block', reduced_motion='reduce')
+                try:
+                    def serve(route):
+                        url = urlsplit(route.request.url)
+                        if url.hostname != 'localhost':
+                            route.abort()
+                            return
+                        with self.client.get(url.path + ('?' + url.query if url.query else '')) as response:
+                            headers = {key: value for key, value in response.headers if key.lower() not in ('content-length', 'set-cookie')}
+                            route.fulfill(status=response.status_code, headers=headers, body=response.data)
+                    context.route('**/*', serve)
+                    page = context.new_page()
+                    errors = []
+                    page.on('pageerror', lambda error: errors.append(str(error)))
+                    for width in (1440, 900, 390):
+                        page.set_viewport_size({'width': width, 'height': 1000})
+                        page.goto('http://localhost/admin/area/companies?q=BrowserCo&p=2')
+                        page.locator('#boot').wait_for(state='hidden')
+                        rows = page.locator('.co-row')
+                        self.assertEqual(rows.count(), 17)
+                        self.assertIn('Showing 17 of 47 companies', page.locator('#co-status').inner_text())
+                        def choose(group, value):
+                            with page.expect_navigation(wait_until='domcontentloaded'):
+                                page.locator(f'[data-group="{group}"] [data-filter="{value}"]').click()
+                            page.locator('#boot').wait_for(state='hidden')
+                        def reset():
+                            with page.expect_navigation(wait_until='domcontentloaded'):
+                                page.locator('#co-reset').click()
+                            page.locator('#boot').wait_for(state='hidden')
+                        choose('status', 'inactive')
+                        self.assertEqual(rows.count(), 7)
+                        self.assertIn('Showing 7 of 7 companies', page.locator('#co-status').inner_text())
+                        self.assertEqual(page.locator('.co-row[data-active="0"]').count(), 7)
+                        self.assertNotIn('p=2', page.url)
+                        reset()
+                        self.assertEqual(rows.count(), 30)
+                        self.assertIn('Showing 30 of 47 companies', page.locator('#co-status').inner_text())
+                        choose('status', 'active')
+                        choose('health', 'attention')
+                        choose('source', 'direct')
+                        self.assertEqual(rows.count(), 30)
+                        self.assertIn('Showing 30 of 35 companies', page.locator('#co-status').inner_text())
+                        self.assertEqual(page.locator('.co-chip[aria-pressed="true"]').count(), 3)
+                        with page.expect_navigation(wait_until='domcontentloaded'):
+                            page.get_by_role('link', name='Next', exact=True).click()
+                        page.locator('#boot').wait_for(state='hidden')
+                        self.assertEqual(rows.count(), 5)
+                        self.assertEqual(page.locator('.co-row[data-active="1"][data-health="warn"][data-discovery="0"]').count(), 5)
+                        choose('status', 'inactive')
+                        self.assertEqual(rows.count(), 0)
+                        self.assertIn('reset filters', page.locator('#co-status').inner_text())
+                        page.locator('#co-reset').focus()
+                        with page.expect_navigation(wait_until='domcontentloaded'):
+                            page.keyboard.press('Enter')
+                        page.locator('#boot').wait_for(state='hidden')
+                        self.assertEqual(rows.count(), 30)
+                        for health, expected in (('bad', 0), ('warn', 30), ('run', 0), ('ok', 0), ('off', 12)):
+                            choose('health', health)
+                            self.assertEqual(rows.count(), expected)
+                        reset()
+                        for source, expected in (('discovery', 5), ('direct', 30)):
+                            choose('source', source)
+                            self.assertEqual(rows.count(), expected)
+                        reset()
+                        with page.expect_navigation(wait_until='domcontentloaded'):
+                            page.locator('#co-sort').select_option('name')
+                        page.locator('#boot').wait_for(state='hidden')
+                        names = rows.evaluate_all('(rows) => rows.map(row => row.dataset.name)')
+                        self.assertEqual(names, sorted(names))
+                        for theme in ('light', 'dark'):
+                            page.evaluate('(theme) => document.documentElement.dataset.theme=theme', theme)
+                            self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), width)
+                            page.locator('#co-controls').screenshot(path=str(output / f'{width}-{theme}.png'))
+                    page.goto('http://localhost/admin/area/companies?q=NoSuchCompany')
+                    self.assertEqual(page.locator('.co-row').count(), 0)
+                    page.locator('#co-reset').click()
+                    self.assertIn('No companies', page.locator('#co-status').inner_text())
+                    offline = browser.new_context(java_script_enabled=False, service_workers='block')
+                    try:
+                        offline.route('**/*', serve)
+                        plain = offline.new_page()
+                        plain.goto('http://localhost/admin/area/companies?q=BrowserCo')
+                        with plain.expect_navigation(wait_until='domcontentloaded'):
+                            plain.locator('[data-group="status"] [data-filter="inactive"]').click()
+                        self.assertEqual(plain.locator('.co-row').count(), 7)
+                    finally:
+                        offline.close()
+                    self.assertEqual(errors, [])
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+
     def jobs_filters(self):
         root=Path(__file__).resolve().parents[1]
         output=root/'tests/artifacts/jobs-filters'
@@ -283,4 +387,4 @@ class AdminBrowserChecks(test_admin_integration.AdminIntegrationTests):
 
 
 def load_tests(loader, tests, pattern):
-    return unittest.TestSuite([AdminBrowserChecks('header_controls'), AdminBrowserChecks('browser_checks'), AdminBrowserChecks('coffee_palette'), AdminBrowserChecks('jobs_filters')])
+    return unittest.TestSuite([AdminBrowserChecks('company_filters'), AdminBrowserChecks('header_controls'), AdminBrowserChecks('browser_checks'), AdminBrowserChecks('coffee_palette'), AdminBrowserChecks('jobs_filters')])

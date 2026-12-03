@@ -194,26 +194,79 @@ def register_routes(app, connection, context, now, database, uploads):
             data['failed_tasks'] = data['failed_tasks'][:PAGE_SIZE]
             data['stale'] = conn.execute('SELECT COUNT(*) FROM scores WHERE is_stale=1').fetchone()[0]
         elif page == 'companies':
-            counts = dict(total=0, active=0, inactive=0, attention=0, discovery=0)
-            for company in conn.execute("SELECT id,active,discovery_only,career_source FROM companies WHERE name LIKE ? ESCAPE '\\'",
-                                        (store.like_pattern(query),)):
-                health = data['worker_health'].get(('fetch', company['id']))
-                state = health['display_state'].lower() if health else ''
-                counts['total'] += 1
-                counts['active' if company['active'] else 'inactive'] += 1
-                counts['discovery'] += bool(company['discovery_only'])
-                if company['active'] and not company['discovery_only'] and (known_unavailable(company) or not health or health['error_code']
-                                          or any(value in state for value in ('fail', 'error', 'stale'))):
-                    counts['attention'] += 1
-            data['company_counts'] = counts
-            rows = conn.execute('''SELECT c.*,
+            choices = {
+                'status': ('all', 'active', 'inactive'),
+                'health': ('all', 'attention', 'bad', 'warn', 'run', 'ok', 'off'),
+                'source': ('all', 'direct', 'discovery'),
+                'sort': ('attention', 'name', 'subscribers', 'jobs'),
+            }
+            selected = {}
+            for key, allowed in choices.items():
+                # A submitted chip follows the hidden value used by search/sort.
+                selected[key] = request.args.getlist(key)[-1] if key in request.args else allowed[0]
+                if selected[key] not in allowed:
+                    return 'Choose valid company filters and sorting.', 400
+            if request.args.get('reset') == '1':
+                selected.update(status='all', health='all', source='all')
+                number = 1
+            unavailable = sorted(set(career_sources.UNVERIFIED_SOURCES) | {
+                key for key, value in career_sources.SOURCES.items() if value[1] == 'blocked'
+            })
+            placeholders = ','.join('?' for _ in unavailable) or 'NULL'
+            classified = f'''WITH company_states AS (
+                SELECT c.*, h.state fetch_state, h.updated_at fetch_updated_at,
+                    h.error_code fetch_error, h.company_id fetch_report_id,
+                    CASE WHEN c.career_source IN ({placeholders}) THEN 1 ELSE 0 END unavailable
+                FROM companies c LEFT JOIN worker_health h ON h.worker='fetch' AND h.company_id=c.id
+                WHERE c.name LIKE ? ESCAPE '\\'
+            ), classified AS (
+                SELECT *, CASE
+                    WHEN active=0 OR discovery_only=1 THEN 'off'
+                    WHEN fetch_error<>'' OR fetch_state='failed'
+                        OR (fetch_state='running' AND julianday(fetch_updated_at)<julianday(?))
+                        OR (fetch_state='success' AND julianday(fetch_updated_at)<julianday(?)) THEN 'bad'
+                    WHEN unavailable=1 OR fetch_report_id IS NULL THEN 'warn'
+                    WHEN fetch_state='running' THEN 'run'
+                    ELSE 'ok' END health
+                FROM company_states
+            ) '''
+            parameters = (*unavailable, store.like_pattern(query),
+                          (stamp - timedelta(minutes=15)).isoformat(), (stamp - timedelta(hours=1)).isoformat())
+            data['company_counts'] = dict(conn.execute(classified + '''SELECT COUNT(*) total,
+                COALESCE(SUM(active=1),0) active, COALESCE(SUM(active=0),0) inactive,
+                COALESCE(SUM(health IN ('bad','warn')),0) attention,
+                COALESCE(SUM(discovery_only=1),0) discovery FROM classified''', parameters).fetchone())
+            clauses, filters = [], []
+            if selected['status'] != 'all':
+                clauses.append('active=?')
+                filters.append(int(selected['status'] == 'active'))
+            if selected['source'] != 'all':
+                clauses.append('discovery_only=?')
+                filters.append(int(selected['source'] == 'discovery'))
+            if selected['health'] == 'attention':
+                clauses.append("health IN ('bad','warn')")
+            elif selected['health'] != 'all':
+                clauses.append('health=?')
+                filters.append(selected['health'])
+            where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+            total = conn.execute(classified + 'SELECT COUNT(*) FROM classified' + where,
+                                 (*parameters, *filters)).fetchone()[0]
+            number = min(number, max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE))
+            offset = (number - 1) * PAGE_SIZE
+            order = {
+                'attention': "CASE health WHEN 'bad' THEN 0 WHEN 'warn' THEN 1 WHEN 'run' THEN 2 WHEN 'ok' THEN 3 ELSE 4 END, lower(c.name), c.id",
+                'name': 'lower(c.name), c.id',
+                'subscribers': 'subscribers DESC, lower(c.name), c.id',
+                'jobs': 'openings DESC, lower(c.name), c.id',
+            }[selected['sort']]
+            rows = conn.execute(classified + '''SELECT c.*,
                 (SELECT COUNT(*) FROM company_subscriptions sub WHERE sub.company_id=c.id) subscribers,
                 (SELECT COUNT(*) FROM jobs j WHERE j.company_id=c.id AND j.is_active=1) openings,
                 (SELECT MAX(last_seen_at) FROM jobs j WHERE j.company_id=c.id) last_seen
-                FROM companies c WHERE c.name LIKE ? ESCAPE '\\' ORDER BY c.name,c.id LIMIT ? OFFSET ?''',
-                (store.like_pattern(query),PAGE_SIZE+1,offset)).fetchall()
-            data['admin_more'] = len(rows)>PAGE_SIZE
-            data['admin_companies'] = [dict(row, unavailable=known_unavailable(row)) for row in rows[:PAGE_SIZE]]
+                FROM classified c''' + where + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?',
+                (*parameters, *filters, PAGE_SIZE, offset)).fetchall()
+            data.update(company_filters=selected, company_filtered_total=total, admin_number=number,
+                        admin_more=offset + len(rows) < total, admin_companies=[dict(row) for row in rows])
         elif page == 'jobs':
             data['duplicates'] = request.args.get('tab')=='duplicates'
             if data['duplicates']:
@@ -268,8 +321,11 @@ def register_routes(app, connection, context, now, database, uploads):
                 ('Current failed sign-in counters',conn.execute('SELECT COALESCE(SUM(failed_logins),0) FROM accounts').fetchone()[0]),
                 ('Currently locked accounts',conn.execute('SELECT COUNT(*) FROM accounts WHERE locked_until>?',(int(stamp.timestamp()),)).fetchone()[0])]
             data['system_note'] = 'Historical sign-in failures and backup verification are unavailable. Current counters are not 24-hour or 7-day history.'
-        data['admin_previous_url']=url_for('admin.page',page=page,p=max(1,number-1),q=query,tab=request.args.get('tab',''))
-        data['admin_next_url']=url_for('admin.page',page=page,p=number+1,q=query,tab=request.args.get('tab',''))
+        pagination = dict(q=query, tab=request.args.get('tab', ''))
+        if page == 'companies':
+            pagination.update(data['company_filters'])
+        data['admin_previous_url'] = url_for('admin.page', page=page, p=max(1, number-1), **pagination)
+        data['admin_next_url'] = url_for('admin.page', page=page, p=number+1, **pagination)
         return render_template('admin.html', **data)
 
     @routes.post('/admin/users/<int:user_id>/action')
