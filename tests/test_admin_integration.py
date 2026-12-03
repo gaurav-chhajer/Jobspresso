@@ -15,6 +15,26 @@ NOW = datetime(2026, 11, 14, 8, tzinfo=timezone.utc)
 
 
 class AdminIntegrationTests(unittest.TestCase):
+    def test_ats_board_catalog_is_searchable_paginated_and_admin_only(self):
+        self.conn.executemany('''INSERT INTO ats_board_catalog
+            (platform,company_name,url,reported_live,reported_job_count,source_sha256,imported_at)
+            VALUES('ashby',?,?,1,3,?,?)''',
+            [('Catalog %03d' % i, 'https://jobs.ashbyhq.com/catalog-%d' % i, 'a' * 64, NOW.isoformat())
+             for i in range(35)])
+        self.conn.commit()
+        first = self.client.get('/admin/area/boards?q=Catalog')
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(b'35 boards registered', first.data)
+        self.assertIn(b'Catalog 000', first.data)
+        self.assertNotIn(b'Catalog 034', first.data)
+        second = self.client.get('/admin/area/boards?q=Catalog&p=2')
+        self.assertIn(b'Catalog 034', second.data)
+        self.assertNotIn(b'Catalog 000', second.data)
+        self.assertNotIn(b'Catalog 000', self.client.get('/admin/area/boards?q=NoMatch').data)
+        self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
+        self.conn.commit()
+        self.assertEqual(self.client.get('/admin/area/boards').status_code, 403)
+
     def test_reenabled_user_and_company_reopen_matching_work(self):
         from backend import matching_tasks
         self.second_user()

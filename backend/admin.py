@@ -15,7 +15,7 @@ from backend import accounts, career_sources, matching_tasks, pipeline_skeleton 
 
 PAGES = (('overview', 'Overview'), ('queue', 'Matching queue'), ('email', 'Email and delivery'),
          ('quotas', 'Quotas'), ('users', 'Users'), ('invites', 'Invitations'),
-         ('companies', 'Companies'), ('jobs', 'Jobs'), ('quality', 'Score quality'),
+         ('companies', 'Companies'), ('boards', 'ATS board catalog'), ('jobs', 'Jobs'), ('quality', 'Score quality'),
          ('audit', 'Audit log'), ('system', 'System'))
 IST = timezone(timedelta(hours=5, minutes=30))
 PAGE_SIZE = 30
@@ -193,7 +193,18 @@ def register_routes(app, connection, context, now, database, uploads):
             data['stale_details'] = data['stale_details'][:PAGE_SIZE]
             data['failed_tasks'] = data['failed_tasks'][:PAGE_SIZE]
             data['stale'] = conn.execute('SELECT COUNT(*) FROM scores WHERE is_stale=1').fetchone()[0]
+        elif page == 'boards':
+            data['board_catalog_total'] = conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0]
+            pattern = store.like_pattern(query)
+            section('Registered ATS boards', ('Company', 'Platform', 'Board URL', 'CSV live status',
+                                              'CSV job count', 'Existing company ID'),
+                    '''SELECT company_name,platform,url,
+                       CASE reported_live WHEN 1 THEN 'Reported live' WHEN 0 THEN 'Reported not live' ELSE 'Unknown' END,
+                       reported_job_count,company_id FROM ats_board_catalog
+                       WHERE company_name LIKE ? ESCAPE '\\' OR platform LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'
+                       ORDER BY company_name,id''', (pattern, pattern, pattern), paged=True)
         elif page == 'companies':
+            data['board_catalog_total'] = conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0]
             counts = dict(total=0, active=0, inactive=0, attention=0, discovery=0)
             for company in conn.execute("SELECT id,active,discovery_only,career_source FROM companies WHERE name LIKE ? ESCAPE '\\'",
                                         (store.like_pattern(query),)):

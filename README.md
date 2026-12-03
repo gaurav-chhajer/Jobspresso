@@ -1848,3 +1848,20 @@ leaves the company pending and reports an error.
 The administrator health view marks a successful company fetch older than one
 hour as stale (two expected refresh intervals), retaining its last success time
 and saved count for diagnosis. A past success does not imply current coverage.
+
+### Imported ATS board inventory
+
+`ats_companies.csv` can be registered in the additive `ats_board_catalog` inventory.
+The administrative **ATS board catalog** page lists every imported platform and
+board URL, with search and pagination. CSV live flags and job counts retain their
+reported provenance; blank values remain unknown. Exact existing board identities
+are linked without changing company IDs, subscriptions, jobs or activation flags.
+Registration does not activate new feeds or bypass the existing worker limits.
+
+After backing up the database and applying migration `069_ats_board_catalog.sql`,
+preview with `python -B -m scripts.import_ats_boards ats_companies.csv --database data/jobs.db`.
+Add `--apply` to register the complete validated file in one transaction. Repeating
+the same import inserts no duplicate boards; the command verifies every unique
+input board is present before committing. All eight supplied platforms are
+supported for registration, including EU board URLs and Workday tenant roots.
+Live listing/detail verification and adapter activation remain separate steps.
