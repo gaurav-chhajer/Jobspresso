@@ -11,6 +11,7 @@ from backend import matching_extraction as extraction
 
 SCORER_VERSION = "deterministic-v20"
 WEIGHTS_VERSION = "weights-v3-clause-rubric"
+EVIDENCE_VERSION = "requirement-evidence-v11"
 WEIGHTS = {
     "must_have": 30,
     "nice_to_have": 10,
@@ -40,13 +41,19 @@ def _fraction(value):
     return round(min(1.0, max(0.0, value)), 4)
 
 
+def worker_contract():
+    """Expose only the versioned scoring components required by a remote worker."""
+    return dict(scorer=SCORER_VERSION, weights=WEIGHTS_VERSION, evidence=EVIDENCE_VERSION,
+                parser=extraction.PARSER_VERSION, taxonomy=extraction.TAXONOMY_VERSION)
+
+
 def cache_version(resume_text, as_of_date, embedding_revision):
     """Include the date when work duration or education eligibility can change."""
     if type(as_of_date) is not date or not isinstance(embedding_revision, str) or not embedding_revision.strip():
         raise ValueError("Cache version inputs are invalid")
     education_date_sensitive = any(section["name"] == "education" for section in extraction.split_sections(resume_text))
     date_key = as_of_date.isoformat() if extraction.has_current_experience_date(resume_text) or education_date_sensitive else "static"
-    return ":".join((SCORER_VERSION, WEIGHTS_VERSION, "requirement-evidence-v11", extraction.PARSER_VERSION,
+    return ":".join((SCORER_VERSION, WEIGHTS_VERSION, EVIDENCE_VERSION, extraction.PARSER_VERSION,
                      extraction.TAXONOMY_VERSION,
                      embedding_revision, date_key))
 

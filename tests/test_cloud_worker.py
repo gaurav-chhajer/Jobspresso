@@ -32,6 +32,29 @@ def title_profile(titles=None):
 
 
 class CloudEndpointTests(unittest.TestCase):
+    def test_scoring_contract_is_authenticated_and_matches_current_code(self):
+        response = self.call('scoring-contract')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, deterministic_scoring.worker_contract())
+        self.assertEqual(self.client.get('/internal/worker/scoring-contract').status_code, 401)
+
+    def test_worker_contract_requires_every_component_before_scoring(self):
+        expected = deterministic_scoring.worker_contract()
+        client = MagicMock()
+        client.call.return_value = expected
+        runner.verify_scoring_contract(client)
+        client.call.assert_called_once_with('scoring-contract')
+        for key in expected:
+            with self.subTest(component=key):
+                client.call.return_value = dict(expected, **{key: 'incompatible'})
+                with self.assertRaises(runner.ScoringContractMismatch):
+                    runner.verify_scoring_contract(client)
+        for value in (None, [], {}, dict(expected, unexpected='field')):
+            with self.subTest(shape=type(value).__name__):
+                client.call.return_value = value
+                with self.assertRaises(runner.ScoringContractMismatch):
+                    runner.verify_scoring_contract(client)
+
     def test_standard_board_reads_recover_transient_interruptions(self):
         company = dict(id=1, ats_type='greenhouse', board_slug='alpha')
         jobs = [dict(external_id='one', title='Engineer')]

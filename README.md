@@ -1865,3 +1865,10 @@ the same import inserts no duplicate boards; the command verifies every unique
 input board is present before committing. All eight supplied platforms are
 supported for registration, including EU board URLs and Workday tenant roots.
 Live listing/detail verification and adapter activation remain separate steps.
+
+The deterministic worker checks the authenticated `/internal/worker/scoring-contract`
+before loading its scoring model. Scorer, weights, evidence, parser and taxonomy
+versions must match the deployed server. A mismatch leaves jobs queued, reports
+failed scoring health and preserves independent fetching; the existing reconnect
+interval checks for a corrected deployment. Deploy the matching server release
+before restarting a changed worker. Result validation remains strict.

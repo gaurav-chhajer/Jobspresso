@@ -166,6 +166,11 @@ def register_routes(application, connection, database):
         current_app.logger.error("Cloud worker operation unavailable")
         return {"error": "Worker operation unavailable; inspect hosted logs"}, 503
 
+    @routes.get("/scoring-contract")
+    def scoring_contract():
+        from backend.deterministic_scoring import worker_contract
+        return worker_contract()
+
     @routes.get("/companies")
     def companies():
         rows = connection().execute("""SELECT id,name,ats_type,board_slug,career_source FROM companies

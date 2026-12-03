@@ -179,6 +179,7 @@ def _scoring_supervisor(writes, stop, ready, provider="groq"):
     """Reconnect the scoring client after failures while preserving email pause state."""
     email_state = {"paused": False}
     quota = QuotaState()
+    status = 0
     while not stop.is_set():
         client = None
         scorer = None
@@ -186,11 +187,16 @@ def _scoring_supervisor(writes, stop, ready, provider="groq"):
         try:
             client = _QueuedClient(writes, stop, ready)
             if provider == "deterministic":
+                worker.verify_scoring_contract(client)
                 from backend.local_embeddings import LocalScorer
                 scorer = LocalScorer()
                 status = _score_loop(client, stop, ready, email_state, quota, scorer=scorer)
             else:
                 status = _score_loop(client, stop, ready, email_state, quota)
+        except worker.ScoringContractMismatch:
+            worker.report_health(client, 'score', 'failed', error_code='worker_error')
+            logger.error('Scoring contract mismatch; deploy matching tested worker and server versions. '
+                         'Jobs remain queued; fetching continues.')
         except Exception as error:
             status = 1
             if (provider == 'deterministic' and scorer is None and
@@ -225,7 +231,7 @@ def _scoring_supervisor(writes, stop, ready, provider="groq"):
                            SCORING_RECONNECT_SECONDS)
             if stop.wait(SCORING_RECONNECT_SECONDS):
                 break
-    return int(email_state["paused"])
+    return int(bool(status) or email_state["paused"])
 
 
 def run_queued(provider="groq"):

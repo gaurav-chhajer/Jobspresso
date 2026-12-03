@@ -16,9 +16,30 @@ from tests import test_cloud_worker, test_evaluation
 
 
 class ScoringRecoveryTests(unittest.TestCase):
+    def test_contract_mismatch_preserves_queue_and_fetching_without_loading_model(self):
+        stop = threading.Event()
+        client = MagicMock()
+        with patch.object(watch_hosted_jobs, '_QueuedClient', return_value=client), \
+                patch.object(runner, 'verify_scoring_contract', side_effect=runner.ScoringContractMismatch()), \
+                patch('backend.local_embeddings.LocalScorer') as scorer, \
+                patch.object(watch_hosted_jobs, '_score_loop') as score, \
+                patch.object(stop, 'wait', return_value=True) as wait, \
+                self.assertLogs(watch_hosted_jobs.logger, level='ERROR') as logs:
+            self.assertEqual(watch_hosted_jobs._scoring_supervisor(
+                threading.Lock(), stop, threading.Event(), provider='deterministic'), 1)
+        scorer.assert_not_called()
+        score.assert_not_called()
+        client.close.assert_called_once()
+        wait.assert_called_once_with(30)
+        self.assertFalse(stop.is_set())
+        self.assertIn('Scoring contract mismatch', ' '.join(logs.output))
+        runner.report_health.assert_called_once_with(client, 'score', 'failed', error_code='worker_error')
+
     def test_native_initialization_failure_does_not_retry_or_stop_fetching(self):
         stop = threading.Event()
         client = MagicMock()
+        from backend.deterministic_scoring import worker_contract
+        client.call.return_value = worker_contract()
         failure = OSError('private runtime path')
         failure.winerror = 1114
         with patch.object(watch_hosted_jobs, '_QueuedClient', return_value=client), \
@@ -283,6 +304,9 @@ class QueuedWorkerTests(unittest.TestCase):
     def test_deterministic_scoring_saves_queued_job_before_fetch_finishes(self):
         snapshot_saved, score_saved = threading.Event(), threading.Event()
         clients = [MagicMock(), MagicMock()]
+        from backend.deterministic_scoring import worker_contract
+        for client in clients:
+            client.call.return_value = worker_contract()
         scorer = MagicMock()
         scorer_thread = []
 
