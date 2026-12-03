@@ -55,7 +55,7 @@ class ExtractionPatchTests(unittest.TestCase):
                     self.assertEqual(extraction.split_sections(heading + "\nPython")[0]["name"], section)
 
     def test_job_boilerplate_is_excluded_but_technical_gaps_remain(self):
-        text = ("What you'll need (Must-haves): Practical experience with Camunda or other BPMN systems.\n"
+        text = ("What you'll need (Must-haves): Practical experience with Camunda or other BPMN systems and AcmeFlow tooling.\n"
                 "Nice to Haves: Specialization in Fullstack or Backend.\n"
                 "What We Have to Offer: Benefits & Perks.\n"
                 "Compensation: United States: $143,800 to $231,900; Singapore salary range.\n"
@@ -63,7 +63,8 @@ class ExtractionPatchTests(unittest.TestCase):
                 "sold, or rented to third parties or affiliates for marketing purposes.")
         requirements = extraction.extract_jd_requirements(text)
         unknowns = {skill for requirement in requirements for skill in requirement["unknown_skills"]}
-        self.assertIn("Camunda", unknowns)
+        self.assertIn("AcmeFlow", unknowns)
+        self.assertIn("Camunda", {skill for requirement in requirements for skill in requirement["skills"]})
         self.assertNotIn("What", unknowns)
         self.assertNotIn("United", unknowns)
         self.assertFalse(any("salary" in item["text"].casefold() or

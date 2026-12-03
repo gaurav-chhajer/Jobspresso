@@ -124,7 +124,8 @@ class DeterministicScoringTests(unittest.TestCase):
         self.assertIn("Developer tooling", {item.get("skill") for item in result["matched"]})
         self.assertGreater(result["requirement_coverage"]["recognized"], 0)
         self.assertTrue(result["requirement_coverage"]["needs_review"])
-        self.assertEqual(result["missing_must_have"], [])
+        # Release pipelines alone do not establish the newly mapped code criterion.
+        self.assertEqual(result["missing_must_have"], ["Software engineering"])
         unrelated = scoring.score("Experience\nServed restaurant customers.", jd, 0.4724,
                                   as_of_date=date(2026, 11, 16))
         self.assertGreater(result["score"], unrelated["score"])
@@ -185,7 +186,7 @@ class DeterministicScoringTests(unittest.TestCase):
         self.assertEqual(result["score"], 100)
         self.assertEqual(result["components"]["must_have"], 1.0)
         self.assertEqual(result["matched"][0]["type"], "exact")
-        self.assertEqual(result["scorer_version"], "deterministic-v18")
+        self.assertEqual(result["scorer_version"], "deterministic-v20")
 
     def test_cache_version_changes_daily_only_for_current_experience(self):
         static_resume = "Experience\nPython developer | Jan 2020 - Dec 2022"

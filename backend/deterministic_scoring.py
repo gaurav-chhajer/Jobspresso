@@ -9,7 +9,7 @@ from datetime import date
 from backend import matching_extraction as extraction
 
 
-SCORER_VERSION = "deterministic-v18"
+SCORER_VERSION = "deterministic-v20"
 WEIGHTS_VERSION = "weights-v3-clause-rubric"
 WEIGHTS = {
     "must_have": 30,
@@ -215,7 +215,7 @@ def score(resume_text, jd_text, semantic_similarity, *, job_title="", as_of_date
         spans.sort()
         groups = []
         for start, end, skill in spans:
-            if groups and re.fullmatch(r"\s*(?:,|/|,?\s*or)\s*", item["text"][groups[-1][-1][1]:start], re.I):
+            if groups and re.fullmatch(r"\s*(?:,|/|,?\s*or(?:\s+(?:other|another|similar|equivalent))?)\s*", item["text"][groups[-1][-1][1]:start], re.I):
                 groups[-1].append((start, end, skill))
             else:
                 groups.append([(start, end, skill)])
@@ -227,7 +227,11 @@ def score(resume_text, jd_text, semantic_similarity, *, job_title="", as_of_date
             example_list = bool(re.search(r"\(\s*e\.g\.,?[^()]*$", prefix, re.I))
             trailing_alternative = bool(re.match(r",?\s*or\s+(?:similar|equivalent|another|other)\b",
                                                   item["text"][group[-1][1]:], re.I))
-            if not (example_list or trailing_alternative or any(
+            explicit_choice = bool(re.search(
+                r"\b(?:any (?:one )?of|at least one of|one of)\s*(?:the following\s*)?"
+                r"(?:(?:tools|technologies|languages|frameworks|platforms|databases)\s*)?:?\s*$",
+                prefix, re.I))
+            if not (example_list or trailing_alternative or explicit_choice or any(
                     re.search(r"\bor\b", item["text"][left[1]:right[0]], re.I)
                     for left, right in zip(group, group[1:]))):
                 continue

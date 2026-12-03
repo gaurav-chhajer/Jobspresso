@@ -285,7 +285,13 @@ class MatchingExtractionTests(unittest.TestCase):
         self.assertEqual(sections[-1]["name"], "non_requirements")
         unknown = {skill for item in extraction.extract_jd_requirements(text)
                    for skill in item["unknown_skills"]}
-        self.assertTrue({"PyPI", "BigQuery", "Snowflake"}.issubset(unknown))
+        self.assertNotIn("PyPI", unknown)
+        self.assertIn("PyPI", {skill for item in extraction.extract_jd_requirements(text)
+                               for skill in item["skills"]})
+        self.assertNotIn("BigQuery", unknown)
+        self.assertNotIn("Snowflake", unknown)
+        self.assertIn("Snowflake", {skill for item in extraction.extract_jd_requirements(text)
+                                     for skill in item["skills"]})
         self.assertTrue({"Code", "Context", "Hands", "How", "Jobgether", "Protocol",
                          "Relations", "Storage", "Why"}.isdisjoint(unknown))
 
@@ -352,7 +358,7 @@ class MatchingExtractionTests(unittest.TestCase):
         })
 
     def test_versioned_android_taxonomy_and_framework_implications(self):
-        self.assertEqual(extraction.TAXONOMY_VERSION, "skills-v12-esco-1.2.0")
+        self.assertEqual(extraction.TAXONOMY_VERSION, "skills-v16-platform-review")
         mentions = extraction.expand_implied_skills(
             extraction.extract_skill_mentions("Skills\nJetpack Compose, Coroutines, Hilt, Retrofit, Room, "
                                               "Firebase, Kafka, GraphQL, Terraform"))

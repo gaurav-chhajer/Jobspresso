@@ -26,13 +26,13 @@ TAXONOMY_VERSION = _TAXONOMY["taxonomy_version"]
 IMPLIES = {source: tuple(targets) for source, targets in _TAXONOMY["implies"].items()}
 BLOCKED_SKILL_PAIRS = frozenset(frozenset(pair) for pair in _TAXONOMY["blocked_pairs"])
 FUZZY_SKILL_THRESHOLD = 0.92
-PARSER_VERSION = "jd-requirements-v26"
+PARSER_VERSION = "jd-requirements-v30"
 
 
 _SECTION_NAMES = {
     "summary": ("summary", "profile", "professional summary", "about me", "objective"),
     "skills": ("skills", "technical skills", "core skills", "technical expertise", "competencies",
-               "key skills", "skills & tools", "tech stack", "technologies", "core competencies", "technical proficiency"),
+               "key skills", "skills & tools", "tech stack", "our stack", "technologies", "core competencies", "technical proficiency"),
     "experience": ("experience", "work experience", "professional experience", "employment history",
                    "work history", "employment", "career history", "relevant experience", "internships",
                    "internship experience", "work experience & internships"),
@@ -48,7 +48,7 @@ _SECTION_NAMES = {
                      "key skills & competencies", "required skills and qualifications",
                      "what are we looking for", "must have qualifications", "the experience we need",
                      "what you'll bring to the role", "what you'll bring to the table", "candidate persona",
-                     "what do we expect from you",
+                     "what do we expect from you", "what you need to succeed", "ideal candidate profile", "required skills/certs",
                      "expectations/ requirements", "essential skills", "qualifications and education requirements",
                      "skills that will help you succeed in this role", "superpowers/ skills that will help you succeed in this role"),
     "non_requirements": ("benefits", "benefits & perks", "benefits and perks", "perks", "compensation",
@@ -61,14 +61,25 @@ _SECTION_NAMES = {
                           "location", "locations", "work location", "remote", "remote-first",
                           "where you'll be", "pay transparency disclosure", "a note on compensation",
                           "your sales environment", "compensation, perks & benefits", "why you'll love it here",
-                          "recruitment fraud alert", "recruiting security", "why this role", "what we are building"),
+                          "recruitment fraud alert", "recruiting security", "why this role", "what we are building",
+                          "our values", "what else", "about the team", "additional information",
+                          "recruitment process", "pay and benefits information", "pay transparency details",
+                          "expected pay range", "compensation & benefits", "perks & benefits",
+                          "our people pledge", "some things you'll enjoy", "by joining us you gain",
+                          "job posting end date", "desired languages (if blank, desired languages not specified)",
+                          "degrees/field of study required", "degrees/field of study",
+                          "education (if blank, degree and/or field of study not specified)",
+                          "certifications (if blank, certifications not specified)",
+                          "sounds exciting", "join us", "join us.", "why mercor", "pay range", "bonus structure", "success measures"),
     "responsibilities": ("responsibilities", "what you will do", "what you'll do", "the role",
                           "about the role", "job responsibilities", "key responsibilities",
                           "key job responsibilities", "core responsibilities", "what you'll be doing",
                           "what will you be doing", "role and responsibilities", "what you'll achieve",
                           "daily adventures & responsibilities"),
     "nice_to_have": ("additional experience (not required)", "optional", "optional (not required)", "good to have", "good-to-have skills", "nice-to-have", "preferred", "preferred qualification", "preferred qualifications", "preferred skills", "nice to have", "nice to haves", "nice-to-haves", "bonus", "bonus points",
-                      "additional qualifications", "we'd especially love to talk if you have experience in"),
+                      "additional qualifications", "bonus qualifications", "optional skills", "desired",
+                      "bonus if you have", "candidates with the following experience will stand out",
+                      "we'd especially love to talk if you have experience in"),
     "certifications": ("certifications", "certificates"),
 }
 _HEADER_LOOKUP = {alias: name for name, aliases in _SECTION_NAMES.items() for alias in aliases}
@@ -86,7 +97,7 @@ _YEAR_RANGE = re.compile(
 _EDUCATION_PATTERNS = (
     ("doctorate", re.compile(r"\b(?:ph\.?d\.?|doctor(?:ate)?|doctoral)\b", re.I)),
     ("masters", re.compile(r"(?<!\w)(?:master'?s|master of|m\.?\s?sc\.?|(?:m\.e\.?|(?-i:ME))(?=\s+in\b|\s+[A-Z])|m\.?s\.?(?=\s+in\b|\s*\()|m\.?tech|mba|mca|post[ -]?graduate)(?!\w)", re.I)),
-    ("bachelors", re.compile(r"(?<!\w)(?:bachelor'?s|bachelor of|b\.?s\.?(?=\s+in\b|\s*\()|b\.?\s?sc\.?|(?:b\.e\.?|(?-i:BE))(?=\s+in\b|\s+[A-Z])|b\.?tech|bca|bba|b\.?com|undergraduate)(?!\w)", re.I)),
+    ("bachelors", re.compile(r"(?<!\w)(?:bachelor'?s|bachelor of|b\.?s\.?(?=\s+in\b|\s*\()|(?-i:B\.?S\.?)(?=\s+(?:computer science|computing|engineering|information technology|data science|mathematics|statistics|business|finance|accounting)\b)|b\.?\s?sc\.?|(?:b\.e\.?|(?-i:BE))(?=\s+in\b|\s+[A-Z])|b\.?tech|bca|bba|b\.?com|undergraduate)(?!\w)", re.I)),
     ("diploma", re.compile(r"\b(?:diploma|associate degree)\b", re.I)),
 )
 _EDUCATION_FIELDS = {
@@ -134,7 +145,7 @@ def _section_header(line):
     cleaned = re.sub(r"^[\s#>*\u2022\-]+|[\s:?!\uff1a]+$", "", line).casefold()
     cleaned = re.sub(r"\s+", " ", cleaned)
     cleaned = re.sub(r"\s*\((?:must[- ]?haves?|requirements?|required)\)\s*$", "", cleaned)
-    if re.fullmatch(r"while (?:it'?s )?not required,? (?:it'?s )?an added plus if you also have", cleaned):
+    if re.fullmatch(r"\(?preferred\)?|strong plus|while (?:it'?s )?not required,? (?:it'?s )?an added plus if you also have", cleaned):
         return "nice_to_have"
     if re.fullmatch(r"what you(?:'ll| will) do at [a-z0-9 &'.-]{1,80}", cleaned):
         return "responsibilities"
@@ -173,7 +184,9 @@ def split_sections(text):
                 current_start = line_number
             current_lines.append(line)
     finish()
-    return sections or [{"name": "other", "text": text, "start_line": 1}]
+    # A document containing only headings has no evidence-bearing body.
+    # Reintroducing the original text would turn those headings into requirements.
+    return sections
 
 
 def _skill_pattern(alias):
@@ -196,7 +209,10 @@ _SKILL_PATTERNS = tuple(
     ("CI/CD", "Jenkins pipelines", re.compile(r"\bJenkins\s+pipelines?\b", re.I)),
     ("CI/CD", "GitHub Actions", re.compile(r"\bGitHub\s+Actions\b", re.I)),
     ("Audio streaming", "streaming", _skill_pattern("streaming")),
+    ("Canvas apps", "Canvas", re.compile(r"\bCanvas(?=\s+and\s+Model[- ]Driven\s+Apps\b)", re.I)),
 )
+_REQUIREMENT_MASK_PATTERNS = tuple(pattern for _, _, pattern in _SKILL_PATTERNS) + tuple(
+    pattern for _, pattern in _EDUCATION_PATTERNS)
 _UNKNOWN_CANDIDATE = re.compile(
     r"\b(?:[A-Z][a-z]{2,}|[A-Z]{2,8}|[A-Z][a-z0-9]*[A-Z][A-Za-z0-9]*|"
     r"[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+|[+#]))\b")
@@ -212,11 +228,32 @@ _UNKNOWN_STOPWORDS.update({"you", "your", "yours", "yourself", "yourselves", "we
                           "they", "their", "theirs", "them", "themselves", "he", "his", "him", "himself",
                           "she", "her", "hers", "herself", "it", "its", "itself", "this", "that", "these", "those"})
 _AMBIGUOUS_SKILLS = frozenset(("Go", "Excel", "REST", "React", "Spring", "Swift", "Room", "Sales", "Marketing", "Spark", "Airflow", "Cassandra",
-                              "Infrastructure engineering"))
+                              "Infrastructure engineering", "Hive", "Locust", "Nix", "Oracle Database", "Consul", "JAX", "LoRA", "SAS",
+                              "Computer networking", "Braintrust"))
 _TECHNICAL_CONTEXT = re.compile(
     r"\b(?:developer|engineer|programmer|software|framework|api|database|programming|application|app|"
     r"web|mobile|code|language|library|stack|tool|platform|technology|technical|cloud|"
     r"built|developed|implemented|using|used|proficient|expertise)\b", re.I)
+# Ordinary qualification prose is not a list of unknown product names.
+_UNKNOWN_STOPWORDS.update({
+    "e.g", "i.e", "development", "platform", "apis", "data", "full", "stack",
+    "proven", "deep", "basic", "professional", "working", "database", "technology",
+    "services", "framework", "can", "comfortable", "understanding", "solid",
+    "systems", "information", "architecture", "web", "product", "technical",
+    "ability", "exposure", "advanced", "previous", "expertise", "management",
+    "model", "tech", "clean", "principles", "frameworks", "focus", "excellent",
+    "interest", "processing", "new", "work", "production", "creative", "good",
+    "curiosity", "growth", "demonstrated", "integration", "high", "object",
+    "oriented", "engineers", "core", "functional", "structure", "foundations",
+    "fundamentals", "structures", "participate", "cross", "intellectual",
+    "demonstrable", "exceptional", "background", "willingness", "communication",
+    "supporting", "any", "breadth", "delivery", "awareness", "other", "direct",
+    "collaborative", "general", "domain", "familiar", "extensive", "built",
+    "create", "secure", "analytical", "application", "thinking", "building",
+    "relevant", "possess", "understand", "expert", "strongly", "major",
+    "the", "prior", "foundational", "source", "classic", "microsoft", "apache",
+    "clear", "know", "language", "tool", "open",
+})
 _UNKNOWN_SKILL_CONTEXT = re.compile(
     r"\b(?:software|framework|api|database|programming|code|language|library|stack|tool|platform|"
     r"technology|technical|cloud|web|mobile|developer|engineer|programmer)\b", re.I)
@@ -226,6 +263,30 @@ _JD_BOILERPLATE = re.compile(
     r"not shared,? sold,? or rented|data privacy notice|equal opportunity employer|"
     r"duties and responsibilities of this position may evolve|"
     r"our inclusive culture empowers|"
+    r"(?:our|the) compensation (?:offered|for this role)|"
+    r"(?:competitive|comprehensive) (?:cash compensation|salary|benefits|health)|"
+    r"(?:medical|dental|vision) (?:coverage|insurance)|"
+    r"(?:wellness|donation-matching) (?:programs?|reimbursement)|"
+    r"(?:paid time off|parental leave|stock grant opportunities)|"
+    r"flexible PTO|"
+    r"(?:committed to|proud to be) (?:a diverse|an? equal)|"
+    r"(?:request an? accommodation|requires accommodation|reasonable accommodation)|"
+    r"(?:privacy policy|privacy notice|data protection laws)|"
+    r"(?:encourage (?:you|candidates) to apply even|encouraged to apply even)|"
+    r"even if you do not meet all of the preferred qualifications|"
+    r"if you have given separate consent, data will also be processed|"
+    r"placement in the salary range will be decided|"
+    r"the salary range shown may be a reflection|"
+    r"by submitting an application the candidate consents to the use of their personal information|"
+    r"country/region.{0,80}recruiting partner|"
+    r"(?:apply at|submit your resume|short phone conversation with our recruiter)|"
+    r"our inclusive work culture|the benefits of our in office model|"
+    r"we value transparency and honest communication|"
+    r"we are dedicated to delivering the best products|"
+    r"we were thoughtful in our approach which is based on collaboration|"
+    r"in our work, we focus on specific goals|"
+    r"we create with the same curiosity that we see in our users|we value in person collaboration|"
+    r"building a long-term company with an inclusive culture|"
     r"if you have a disability and need|"
     r"workplace accommodation or adjustment during the application|"
     r"by submitting your application, you consent to .* background checks|"
@@ -235,9 +296,30 @@ _BUSINESS_SKILL_CONTEXT = {
     "Sales": re.compile(r"\b(?:sales (?:strategy|pipeline|operations|process|experience|targets?|role|closing|cycle|career)|selling)\b", re.I),
     "Marketing": re.compile(r"\b(?:marketing (?:campaigns?|strategy|operations|experience)|digital marketing|content marketing|seo)\b", re.I),
 }
+_PLATFORM_SKILL_CONTEXT = {
+    "Ray": re.compile(r"\b(?:compute|distributed|orchestration|Anyscale|training|clusters?)\b", re.I),
+    "Atlantis": re.compile(r"\b(?:Terraform|IaC|infrastructure-as-code|Spacelift|GitOps)\b", re.I),
+    "Backstage": re.compile(r"\b(?:internal developer platforms?|developer portals?|IDP)\b", re.I),
+    "Rancher": re.compile(r"\b(?:Kubernetes|k8s|clusters?|containers?)\b", re.I),
+    "Phoenix framework": re.compile(r"\b(?:Elixir|Erlang|LiveView|HEEx|web frameworks?|Phoenix frameworks?)\b", re.I),
+    "Arch Linux": re.compile(r"\b(?:Linux|distros?|distributions?|packages?)\b", re.I),
+    "Ubuntu": re.compile(r"\b(?:Linux|kernel|distributions?|packages?|apt|servers?|installed)\b", re.I),
+    "Debian": re.compile(r"\b(?:Linux|kernel|distributions?|packages?|apt|servers?|installed)\b", re.I),
+    "Fedora": re.compile(r"\b(?:Linux|kernel|distributions?|packages?|dnf|servers?|installed)\b", re.I),
+    "Amazon RDS": re.compile(r"\b(?:AWS|Amazon|cloud|databases?|relational)\b", re.I),
+    "Amazon ECS": re.compile(r"\b(?:AWS|Amazon|cloud|containers?|Docker)\b", re.I),
+    "Amazon EKS": re.compile(r"\b(?:AWS|Amazon|cloud|Kubernetes|k8s|containers?)\b", re.I),
+    "Amazon ElastiCache": re.compile(r"\b(?:AWS|Amazon|cloud|caching|Redis)\b", re.I),
+    "Canvas apps": re.compile(r"\b(?:Microsoft|Power Platform|Power Apps|Dataverse)\b", re.I),
+    "Model-driven apps": re.compile(r"\b(?:Microsoft|Power Platform|Power Apps|Dataverse)\b", re.I),
+    "ARM": re.compile(r"\b(?:assembly|firmware|embedded|SoC|CPU|processors?|architecture|instruction sets?)\b", re.I),
+    "Hardware drivers": re.compile(r"\b(?:hardware|firmware|embedded|kernel|devices?|controllers?|USB|PCIe|eMMC|I2C|SPI|DMA|PWM|HSIO|LSIO)\b", re.I),
+    **{name: re.compile(r"\b(?:hardware|firmware|embedded|kernel|drivers?|HSIO|LSIO|bus|buses|controllers?|protocols?|networking|communications)\b", re.I)
+       for name in ("USB", "PCIe", "eMMC", "I2C", "SPI", "DMA", "PWM")},
+}
 _QUALIFICATION_INTRO = re.compile(
     r"^(?:you (?:might|may) be a good fit if you|you will be a good fit if you|"
-    r"the ideal candidate will|successful candidates will)\s*:$", re.I)
+    r"the ideal candidate will|successful candidates will|strong understanding of)\s*:$", re.I)
 
 
 def extract_skill_mentions(text, *, all_mentions=False, section_context=None):
@@ -288,7 +370,7 @@ def extract_skill_mentions(text, *, all_mentions=False, section_context=None):
                     # Concrete work remains evidence when extraction loses a heading.
                     candidate["evidence_credit"] = 0.75
                 evidence_context = line[max(0, match.start() - 70):match.start()] + " " + line[match.end():match.end() + 25]
-                evidence_context = re.sub(r"\bmachine\s+learning\b", "", evidence_context, flags=re.I)
+                evidence_context = re.sub(r"\b(?:machine|deep)\s+learning\b", "", evidence_context, flags=re.I)
                 if re.search(r"\b(?:learning|beginner|familiar|course|aspir(?:e|ing)|want to learn)\b", evidence_context, re.I):
                     candidate["evidence_credit"] = min(candidate["evidence_credit"], 0.1)
                 if effective_section in {"requirements", "nice_to_have"}:
@@ -306,6 +388,57 @@ def extract_skill_mentions(text, *, all_mentions=False, section_context=None):
 
 
 def _ambiguous_skill_match_allowed(skill, alias, match, line, section):
+    if skill == "ARM" and alias.casefold() != "arm":
+        return True
+    if skill == "Internal platforms" and alias.casefold() == "idp":
+        return bool(re.search(r"\b(?:Backstage|internal developer platforms?|developer portals?)\b", line, re.I))
+    if skill in _PLATFORM_SKILL_CONTEXT:
+        if skill == "Ray" and re.match(r"\s+tracing\b", line[match.end():match.end() + 24], re.I):
+            return False
+        context = line[max(0, match.start() - 96):min(len(line), match.end() + 96)]
+        return (section == "skills" and skill != "Hardware drivers" or
+                bool(_PLATFORM_SKILL_CONTEXT[skill].search(context)))
+    if skill == "React" and alias == "react" and re.match(r"\s+native\b", line[match.end():], re.I):
+        return False
+    if skill == "Ruby" and re.match(r"\s+on\s+rails\b", line[match.end():], re.I):
+        return False
+    if skill == "Cursor":
+        if re.search(r"\b(?:database|sql|db|server-side)\s+(?:query\s+)?$", line[:match.start()], re.I):
+            return False
+        return (section == "skills" and line.strip().casefold() == "cursor" or bool(re.search(
+            r"\b(?:AI|IDE|editor|coding|code|agentic|developer tools|development tools)\b", line, re.I)))
+    if skill == "Codex":
+        if re.match(r"\s+alimentarius\b", line[match.end():], re.I):
+            return False
+        return (section == "skills" and line.strip().casefold() == "codex" or bool(re.search(
+            r"\b(?:openai|AI|coding|agents?|developer|CLI|code)\b", line, re.I)))
+    if skill == "Temporal" and alias == "temporal":
+        return (section == "skills" and line.strip().casefold() == "temporal" or bool(re.search(
+            r"\b(?:workflows?|orchestration|durable execution)\b", line, re.I)))
+    if skill == "ChromaDB" and alias == "chroma":
+        return bool(re.search(r"\b(?:vector|databases?|embeddings?|retrieval|RAG)\b", line, re.I))
+    if skill == "Apache Iceberg" and alias == "iceberg":
+        return bool(re.search(r"\b(?:lakehouse|data lake|tables?|table formats?|catalog)\b", line, re.I))
+    if skill == "Postman":
+        return (line.strip().casefold() == "postman" or bool(re.search(
+            r"\b(?:API|APIs|HTTP|REST|testing|tests|collections)\b", line, re.I)))
+    if skill == "Firecracker":
+        return (section == "skills" and line.strip().casefold() == "firecracker" or bool(re.search(
+            r"\b(?:virtualization|virtualisation|virtual machines?|micro-?VMs?|VMs|KVM|bare metal|hypervisor)\b", line, re.I)))
+    if skill == "Maven":
+        return (section == "skills" and line.strip().casefold() == "maven" or bool(re.search(
+            r"\b(?:Apache|Java|builds?|dependency|dependencies|POM|compiler)\b", line, re.I)))
+    if skill == "AutoGen":
+        return (section == "skills" and line.strip().casefold() == "autogen" or bool(re.search(
+            r"\b(?:AI|agents?|agentic|frameworks?|orchestration)\b", line, re.I)))
+    if skill in {"AWS Glue", "AWS Lambda", "AWS Athena"} and not alias.startswith("aws "):
+        return bool(re.search(r"\b(?:AWS|EMR|EC2|ETL|data catalog|serverless|lakehouse|query engines|Trino)\b", line, re.I))
+    if skill == "Computer networking" and alias == "networking" and re.search(
+            r"\bsocial\s+$", line[:match.start()], re.I):
+        return False
+    if skill == "Software engineering" and alias == "software development":
+        # Lifecycle tooling is a different criterion from software delivery.
+        return not re.match(r"\s+life\s*cycle\b", line[match.end():], re.I)
     if skill == "Sales" and alias.casefold() in {"closing business", "selling experience"}:
         return True
     if skill == "React" and alias.casefold() in {"react.js", "reactjs"}:
@@ -400,13 +533,19 @@ def _unknown_terms(line, *, requirement_context=False, skill_list_context=False)
     # Unknown proper nouns become review candidates only with nearby technical
     # context. This keeps company names, financial acronyms, and URLs from
     # becoming hard gaps just because they occur on a required-qualification line.
-    without_urls = _URL_PATTERN.sub(" ", line)
-    if without_urls != line:
+    normalized_line = " ".join(unicodedata.normalize("NFKC", line).translate(
+        dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff\u00ad"))).split())
+    without_urls = _URL_PATTERN.sub(" ", normalized_line)
+    if without_urls != normalized_line:
         return []
     acronym_list = skill_list_context or bool(re.match(r"\s*(?:skills|tools|technologies)\s*:", line, re.I))
-    unknown_text = without_urls
-    for _, _, pattern in _SKILL_PATTERNS:
-        unknown_text = pattern.sub(lambda match: " " * len(match.group()), unknown_text)
+    # Mask spans in the original text: erasing a short alias first must not
+    # prevent a longer overlapping name from being masked in full.
+    masked_text = list(without_urls)
+    for pattern in _REQUIREMENT_MASK_PATTERNS:
+        for match in pattern.finditer(without_urls):
+            masked_text[match.start():match.end()] = " " * len(match.group())
+    unknown_text = "".join(masked_text)
     for match in _UNKNOWN_CANDIDATE.finditer(unknown_text):
         value = match.group().strip(".,;:()[]{}")
         context = without_urls[max(0, match.start() - 36):min(len(without_urls), match.end() + 36)]
@@ -481,10 +620,12 @@ def _year_value(value):
     return int(years) if years.is_integer() else years
 
 
+# "Our stack" is a standalone heading, but can also be part of a requirement
+# sentence; splitting the latter would create a spurious empty qualification.
 _INLINE_JD_HEADING = re.compile(
     r"(?<!\w)(additional experience\s*\(not required\)|optional\s*(?:\(not required\))?|" + "|".join(re.escape(alias) for alias in sorted(
         {alias for section in ("requirements", "nice_to_have", "responsibilities", "non_requirements", "skills")
-         for alias in _SECTION_NAMES[section]}, key=len, reverse=True)) +
+         for alias in _SECTION_NAMES[section] if alias != "our stack"}, key=len, reverse=True)) +
     r")(?:\s*\((?:must[- ]?haves?|requirements?|required)\))?\s*:", re.I)
 
 
@@ -541,8 +682,11 @@ def extract_jd_requirements(text, *, job_title=""):
                 continue
             source_line = section["text"].splitlines()[line_offset]
             content = line.strip(" \t-*•")
-            if (not content or content.casefold().strip(' .') in {'null', 'none', 'undefined', 'n/a'}
-                    or _JD_BOILERPLATE.search(content) or _QUALIFICATION_INTRO.fullmatch(content)):
+            qualification = re.match(
+                r"^(?:experience|knowledge|proficiency|familiarity|expertise|ability|must have)\b", content, re.I)
+            if (not content or content.casefold().strip(' .') in {'null', 'none', 'undefined', 'n/a', 'not specified', 'yes', 'no', r'\n'}
+                    or (_JD_BOILERPLATE.search(content) and not qualification)
+                    or _QUALIFICATION_INTRO.fullmatch(content)):
                 continue
             mentions = extract_skill_mentions(content, section_context=clause_section)
             if re.match(r"^(?:(?:you(?:'re| are)?|are)\s+)?(?:excited to (?:explore|learn)|curious about|curiosity about|willingness to learn)\b",
