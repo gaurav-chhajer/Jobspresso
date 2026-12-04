@@ -10,11 +10,11 @@ from backend.job_ingestion import deduplicate, mode_for_source, observation_batc
 
 class JobIngestionTests(unittest.TestCase):
     def test_source_policy_and_invalid_configuration(self):
-        for source in ('wipro', 'jpmorgan', 'cvent', 'hotstar', 'nomura', 'barclays'):
+        for source in ('wipro', 'jpmorgan', 'cvent', 'hotstar', 'nomura', 'barclays', 'icici', 'futuresfirst'):
             self.assertEqual(mode_for_source(source), 'observed')
         for source in (None, 'morganstanley', 'sapient'):
             self.assertEqual(mode_for_source(source), 'snapshot')
-        for source in ('unknown', 'icici'):
+        for source in ('unknown', 'clutch'):
             with self.assertRaises(ValueError):
                 mode_for_source(source)
 

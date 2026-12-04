@@ -21,7 +21,7 @@ STATE_PATH = Path(__file__).resolve().parents[1] / 'data' / 'feed_recovery.db'
 REFRESH_SECONDS = 30 * 60
 MAX_FEED_BYTES = 64 * 1024 * 1024
 MAX_SPOOL_BYTES = 512 * 1024 * 1024
-ADDITIVE_RECONCILIATION_SOURCES = frozenset(('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce'))
+ADDITIVE_RECONCILIATION_SOURCES = frozenset(('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce', 'microsoft', 'meta', 'icici'))
 
 
 def encode(value):

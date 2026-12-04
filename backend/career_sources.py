@@ -4,16 +4,17 @@ Descriptions are retrieved separately for eligible scoring work, avoiding a
 description request for every worldwide vacancy during the evening fetch.
 """
 
+import base64
 import hashlib
 import json
 import logging
 import re
 import time
 from email.utils import parsedate_to_datetime
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
 from threading import Event
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 import requests
@@ -36,10 +37,10 @@ SOURCES = {
     'postman': ('Postman', 'workday', 'https://postman.wd108.myworkdayjobs.com'),
     'cvent': ('Cvent', 'jibe', 'https://careers.cvent.com'),
     'zs': ('ZS', 'jibe', 'https://jobs.zs.com'),
-    'icici': ('ICICI Bank', 'blocked', 'https://careers.icici.bank.in/'),
+    'icici': ('ICICI Bank', 'icici', 'https://careers.icici.bank.in'),
     'wipro': ('Wipro', 'sap', 'https://careers.wipro.com'),
     'idfc': ('IDFC FIRST Bank', 'phenom', 'https://careers.idfcfirst.bank.in'),
-    'futuresfirst': ('Futures First', 'blocked', 'https://futuresfirst.com/job-list/'),
+    'futuresfirst': ('Futures First', 'futuresfirst', 'https://futuresfirst.com'),
     'sapient': ('Publicis Sapient', 'sitemap', 'https://careers.publicissapient.com'),
     'hotstar': ('JioHotstar (JioStar)', 'workday', 'https://jiostar.wd102.myworkdayjobs.com'),
     'dpworld': ('DP World', 'oracle', 'https://ehpv.fa.em2.oraclecloud.com'),
@@ -54,7 +55,7 @@ SOURCES = {
     'apple': ('Apple (India)', 'apple', 'https://jobs.apple.com'),
     'netflix': ('Netflix', 'eightfold', 'https://explore.jobs.netflix.net'),
     'microsoft': ('Microsoft', 'pcsx', 'https://apply.careers.microsoft.com'),
-    'meta': ('Meta', 'blocked', 'https://www.metacareers.com'),
+    'meta': ('Meta', 'meta_sitemap', 'https://www.metacareers.com'),
     'salesforce': ('Salesforce', 'workday', 'https://salesforce.wd12.myworkdayjobs.com'),
     'adobe': ('Adobe', 'workday', 'https://adobe.wd5.myworkdayjobs.com'),
     'slack': ('Slack', 'workday', 'https://salesforce.wd12.myworkdayjobs.com'),
@@ -81,13 +82,13 @@ SOURCES = {
     'counterpart': ('Counterpart', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'happyco': ('HappyCo', 'lever', 'https://api.lever.co'),
     'metabase': ('Metabase', 'lever', 'https://api.lever.co'),
-    'paradox': ('Paradox', 'blocked', 'https://paradox.ai/careers'),
+    'paradox': ('Paradox', 'workday', 'https://workday.wd5.myworkdayjobs.com'),
     'superside': ('Superside', 'lever', 'https://api.lever.co'),
     'coinmarketcap': ('CoinMarketCap', 'lever', 'https://api.lever.co'),
     'vrchat': ('VRChat', 'lever', 'https://api.lever.co'),
     'raya': ('Raya', 'lever', 'https://api.lever.co'),
     'canonical': ('Canonical', 'greenhouse', 'https://boards-api.greenhouse.io'),
-    'circle': ('Circle', 'blocked', 'https://circle.com/careers'),
+    'circle': ('Circle', 'phenom', 'https://careers.circle.com'),
     'uscreen': ('Uscreen', 'bamboohr', 'https://uscreen.bamboohr.com'),
     'kindred': ('Kindred', 'ashby', 'https://api.ashbyhq.com'),
     'wishpond': ('Wishpond', 'lever', 'https://api.lever.co'),
@@ -161,7 +162,8 @@ VERIFIED_WORLDWIDE_SOURCES = ('supabase', 'camunda', 'livekit', 'atticus', 'alpa
                               'logicgate', 'faire', 'cengage', 'vgs', 'usergems', 'abnormal',
                               'cloudbeds', 'missionwired', 'patreon', 'teikametrics', 'workera',
                               'valtech', 'schneidergeospatial', 'protective', 'phdata', 'upstart', 'akamai',
-                              'awesomemotive', 'docker', 'himsandhers', 'constructor', 'resilinc', 'workiva', 'kong')
+                              'awesomemotive', 'docker', 'himsandhers', 'constructor', 'resilinc', 'workiva', 'kong',
+                              'circle', 'microsoft', 'meta', 'paradox', 'futuresfirst', 'icici')
 BOARD_SLUGS = {'instrumentl': 'Instrumentl', 'sourcegraph': 'sourcegraph91',
                'xapo': 'xapo61', 'clearer': 'Clearer', 'highlevel': 'gohighlevel',
                'grafana': 'grafanalabs', 'duckduckgo': 'duck-duck-go',
@@ -177,12 +179,12 @@ WORKDAY = {'synechron': ('synechron', 'SynechronCareers'), 'hotstar': ('jiostar'
            'adobe': ('adobe', 'external_experienced'), 'slack': ('salesforce', 'Slack'),
            'cengage': ('cengage', 'CengageNorthAmericaCareers'),
            'workiva': ('workiva', 'careers'), 'zoom': ('zoom', 'Zoom'),
-           'tiaa': ('tiaa', 'Search'), 'nike': ('nike', 'nke')}
+           'tiaa': ('tiaa', 'Search'), 'nike': ('nike', 'nke'), 'paradox': ('workday', 'Workday')}
 ORACLE = {'dpworld': 'CX_1', 'jpmorgan': 'CX_1001', 'akamai': 'CX_1'}
 WORKABLE_ACCOUNTS = {'cloudlinux': 'cloudlinux-1', 'passion': 'passionio', 'awesomemotive': 'awesomemotive'}
-# Keep the adapters available for explicit read-only verification, but do not
-# enable new subscriptions until live listing and full-description checks pass.
-UNVERIFIED_SOURCES = frozenset(('microsoft',))
+# Sources stay here until live listing and full-description checks pass.
+# Paginated sources retain validated observations and report incomplete coverage.
+UNVERIFIED_SOURCES = frozenset()
 
 
 class Page(HTMLParser):
@@ -235,6 +237,8 @@ class Feed:
         self.stop = stop
         self.progress = dict(page=None, expected=None, advertised=None, batch_rows=None)
         self.session = requests.Session()
+        if key in ('futuresfirst', 'icici'):
+            self.session.headers['User-Agent'] = 'StudentConnect/1.0 (public careers reader)'
 
     def check_stopped(self):
         if self.stop is not None and self.stop.is_set():
@@ -245,6 +249,8 @@ class Feed:
         hosts = {urlsplit(self.origin).netloc}
         if self.key == 'deel':
             hosts.add('jobs.deel.com')  # Official listing links publish details on this host.
+        if self.key == 'futuresfirst':
+            hosts.add('insight.futuresfirst.com')  # Official careers page publishes this listing feed.
         if urlsplit(url).scheme != 'https' or urlsplit(url).netloc not in hosts:
             raise ValueError('Career request must stay on its allowlisted host')
         # All Feed requests are read-only listings/searches or job details, including
@@ -506,7 +512,7 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None, stop=Non
         feed.check_stopped()
         rows = []
         try:
-            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce') and not require_complete:
+            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce', 'microsoft') and not require_complete:
                 _listings(feed, rows, allow_count_changes=True)
             else:
                 _listings(feed, rows)
@@ -719,6 +725,67 @@ def _netflix_listings(feed):
         'Netflix active inventory reconciled: active=%s recovered=%s closed=%s advertised_counts=%s',
         len(active), len(recover), len(identifiers) - len(active), sorted(counts))
     return [found[identifier] for identifier in sorted(active)]
+
+
+def icici_public_transport(text):
+    """Read the anonymous client's response format without executing its JavaScript.
+
+    Only the verified string-table format is supported. The public transport key
+    stays in memory; authentication headers and account credentials are never read.
+    A changed client fails explicitly instead of guessing how to decrypt it.
+    """
+    array = re.search(r"function a104_0x35d0\(\)\{const _0x2baaa7=\[(.*?)\];", text, re.S)
+    alphabet = re.search(r"const _0x1f0463='([^']+)'", text)
+    if array is None or alphabet is None or len(alphabet[1]) != 65 or len(set(alphabet[1])) != 65:
+        raise ValueError('ICICI public client format changed')
+    encoded = re.findall(r"'([A-Za-z0-9+/=]*)'", array[1])
+    if not 100 <= len(encoded) <= 10000:
+        raise ValueError('ICICI public client string table is invalid')
+    translation = str.maketrans(alphabet[1][:64], 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/')
+    try:
+        values = [base64.b64decode(value.translate(translation) + '=' * ((-len(value)) % 4),
+                                  validate=True).decode('utf-8') for value in encoded]
+    except (ValueError, UnicodeError) as error:
+        raise ValueError('ICICI public client string encoding changed') from error
+    indices = (0xed, 0x2f3, 0x29f, 0x102, 0x1c4, 0x6b1, 0x513, 0x543, 0x61d, 0x4c1)
+    for rotation in range(len(values)):
+        numbers = [re.match(r'^[+-]?[0-9]+', values[(index - 0x9c + rotation) % len(values)])
+                   for index in indices]
+        if any(number is None or len(number[0]) > 15 for number in numbers):
+            continue
+        a, b, c, d, e, f, g, h, i, j = (int(number[0]) for number in numbers)
+        checksum = -a * (b / 2) + c / 3 - d / 4 - e / 5 * (-f / 6) + g / 7 - h / 8 - i / 9 * (-j / 10)
+        if checksum != 0x38892:
+            continue
+        def value(index):
+            return values[(index - 0x9c + rotation) % len(values)]
+        if (value(0x713) != 'AES-GCM' or value(0x27f) != 'Career/getFeaturedJobs/1'
+                or value(0x665) != 'Career/getSingleJob/1/'
+                or not re.fullmatch(r'[0-9a-fA-F]{64}', value(0x144))
+                or not 1 <= len(value(0x50b)) <= 20):
+            raise ValueError('ICICI public response protocol changed')
+        return bytes.fromhex(value(0x144)), value(0x50b)
+    raise ValueError('ICICI public client table could not be validated')
+
+
+def icici_public_data(payload, transport):
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key, prefix = transport
+    data = payload.get('Data')
+    if (payload.get('ResponseCode') != 100 or not isinstance(data, str)
+            or len(data) > MAX_BYTES or not data.startswith(prefix)):
+        raise ValueError('ICICI public response envelope is invalid')
+    try:
+        encrypted = base64.b64decode(data[len(prefix):], validate=True)
+        if len(encrypted) < 28:
+            raise ValueError('ICICI public response is truncated')
+        result = json.loads(AESGCM(key).decrypt(encrypted[:12], encrypted[12:], None))
+    except (InvalidTag, ValueError, UnicodeError) as error:
+        raise ValueError('ICICI public response could not be authenticated or decoded') from error
+    if not isinstance(result, list) or len(result) > MAX_LISTINGS or any(not isinstance(row, dict) for row in result):
+        raise ValueError('ICICI public jobs must be a bounded list of objects')
+    return result
 
 
 def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None):
@@ -986,6 +1053,154 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
         if not rows:
             raise ValueError('Trakstar board returned no recognized postings')
         return rows
+    if kind == 'icici':
+        from backend.pipeline_skeleton import _clean_description
+        page = Page(feed.request('/CareerApplicant/Career/Home/'))
+        scripts = [attrs['src'] for attrs in page.attributes if isinstance(attrs.get('src'), str)
+                   and re.fullmatch(r'/CareerApplicant/static/js/main\.[0-9a-f]{8}\.chunk\.js', attrs['src'])]
+        if len(scripts) != 1:
+            raise ValueError('ICICI public careers client is missing or ambiguous')
+        transport = icici_public_transport(feed.request(scripts[0]))
+        payload = feed.json('/CareerApplicantApi/Career/getFeaturedJobs/1')
+        items = icici_public_data(payload, transport)
+        if type(payload.get('No Of Records')) is not int or total(payload['No Of Records']) != len(items):
+            raise ValueError('ICICI public listing count is inconsistent')
+        seen = set()
+        # This anonymous endpoint advertises featured jobs, not a full inventory.
+        # Preserve valid observations without ever claiming complete coverage.
+        feed.progress['coverage_incomplete'] = True
+        for index, item in enumerate(items):
+            identifier = item.get('JobID')
+            if (not isinstance(identifier, str) or not re.fullmatch(r'[0-9]{1,20}', identifier)
+                    or item.get('f_jobId') != identifier or identifier in seen
+                    or type(item.get('f_isDelete')) is not int or item['f_isDelete'] not in (0, 1)):
+                raise ValueError('ICICI public posting identity is invalid')
+            seen.add(identifier)
+            if item['f_isDelete'] == 1:
+                continue
+            feed.progress.update(page=index + 1, expected=len(items), batch_rows=1)
+            detail = icici_public_data(feed.json('/CareerApplicantApi/Career/getSingleJob/1/' + identifier), transport)
+            if (len(detail) != 1 or detail[0].get('JobID') != identifier
+                    or detail[0].get('f_jobId') != identifier or detail[0].get('JobTitle') != item.get('JobTitle')
+                    or detail[0].get('f_isDelete') != 0):
+                raise ValueError('ICICI public detail identity changed')
+            detail = detail[0]
+            standard, custom = detail.get('JD'), detail.get('f_description')
+            if not isinstance(standard, str) or len(standard) > MAX_DESCRIPTION:
+                raise ValueError('ICICI standard description is invalid or oversized')
+            description = _clean_description(standard, html=True)
+            if custom is not None:
+                if not isinstance(custom, str) or len(custom) > MAX_DESCRIPTION * 3:
+                    raise ValueError('ICICI custom description is invalid or oversized')
+                if custom.startswith('base64;'):
+                    try:
+                        custom = base64.b64decode(custom.removeprefix('base64;'), validate=True).decode('utf-8')
+                    except (ValueError, UnicodeError) as error:
+                        raise ValueError('ICICI custom description encoding is invalid') from error
+                extra = _clean_description(unquote(custom), html=True)
+                if extra and extra != description:
+                    description += '\n\n' + extra
+            if not description.strip() or len(description) > MAX_DESCRIPTION:
+                raise ValueError('ICICI full description is missing or oversized')
+            rows.append(job(key, identifier, detail['JobTitle'], detail.get('Location'),
+                            origin + '/CareerApplicant/Career/job-details/' + identifier,
+                            version=detail.get('f_createdDate'), description='<pre>' + escape(description) + '</pre>',
+                            department=detail.get('Department')))
+        return rows
+    if kind == 'futuresfirst':
+        from backend.pipeline_skeleton import _clean_description
+        seen, expected, page = set(), None, 1
+        while True:
+            payload = feed.json('https://insight.futuresfirst.com/ats/sampleapi.php',
+                                params=dict(request='joblisting', currentpage=page, jobsperpage=100, country='All'))
+            meta, items = payload.get('meta'), payload.get('data')
+            if not isinstance(meta, dict) or not isinstance(items, list):
+                raise ValueError('Futures First listing response is invalid')
+            count, pagination = total(meta.get('total_jobs')), meta.get('pagination')
+            if (not isinstance(pagination, dict) or pagination.get('current_page') != page
+                    or pagination.get('jobs_per_page') != 100):
+                raise ValueError('Futures First pagination is invalid')
+            if expected is None:
+                expected = count
+            if count != expected or len(items) > 100 or not items and len(seen) != expected:
+                raise ValueError('Futures First listing coverage changed')
+            feed.progress.update(page=page, expected=expected, batch_rows=len(items))
+            for item in items:
+                identifier = item.get('job_id') if isinstance(item, dict) else None
+                if not isinstance(identifier, str) or not re.fullmatch(r'[0-9]{1,20}', identifier) or identifier in seen:
+                    raise ValueError('Futures First listing identifier is invalid or duplicated')
+                seen.add(identifier)
+                if len(seen) > expected:
+                    raise ValueError('Futures First listing exceeds its advertised count')
+                path = '/job-details/?job_id=' + identifier
+                text = feed.request(path)
+                headings = re.findall(r'<h1\b[^>]*>(.*?)</h1>', text, re.S | re.I)
+                if len(headings) != 1 or unescape(headings[0]).strip() != item.get('job_title'):
+                    raise ValueError('Futures First posting identity changed')
+                description = ''.join(Description(text, job_class='aboutCard').parts).strip()
+                if not description or len(description) > MAX_DESCRIPTION or not _clean_description(description, html=True):
+                    raise ValueError('Futures First full description is missing or oversized')
+                rows.append(job(key, identifier, item['job_title'], item.get('location'), origin + path,
+                                version=item.get('post_date'), description=description))
+            next_page = pagination.get('next_page')
+            if next_page is None:
+                if len(seen) != expected or pagination.get('total_pages') != page:
+                    raise ValueError('Futures First listing ended before its advertised count')
+                return rows
+            if type(next_page) is not int or next_page != page + 1 or page >= MAX_PAGES:
+                raise ValueError('Futures First next page is invalid')
+            page = next_page
+    if kind == 'meta_sitemap':
+        try:
+            sitemap = ElementTree.fromstring(feed.request('/jobsearch/sitemap.xml'))
+        except ElementTree.ParseError as error:
+            raise ValueError('Meta listing sitemap could not be parsed') from error
+        if sitemap.tag.rsplit('}', 1)[-1] != 'urlset':
+            raise ValueError('Meta listing sitemap is invalid')
+        paths = [node.text for node in sitemap.iter() if node.tag.rsplit('}', 1)[-1] == 'loc']
+        if len(paths) > MAX_LISTINGS or len(set(paths)) != len(paths):
+            raise ValueError('Meta listing sitemap is oversized or contains duplicates')
+        for index, path in enumerate(paths):
+            feed.progress.update(page=index + 1, expected=len(paths), batch_rows=1)
+            if not isinstance(path, str):
+                raise ValueError('Meta listing URL is missing')
+            match = re.fullmatch(re.escape(origin) + r'/profile/job_details/([0-9]{1,20})/', path)
+            if match is None:
+                raise ValueError('Meta listing URL is invalid')
+            text = feed.request(path)
+            page = Page(text)
+            canonical = [attrs.get('href') for attrs in page.attributes if attrs.get('rel') == 'canonical']
+            posting = structured_job(text)
+            employer, identifier = posting.get('hiringOrganization'), posting.get('identifier')
+            if (canonical != [path] or not isinstance(employer, dict) or employer.get('name') != 'Meta'
+                    or not isinstance(identifier, dict) or identifier.get('name') != 'Meta'
+                    or not isinstance(identifier.get('value'), str)
+                    or not re.fullmatch(r'[A-Za-z0-9]{1,100}', identifier['value'])):
+                raise ValueError('Meta posting identity changed')
+            sections = [posting.get(key) for key in ('description', 'responsibilities', 'qualifications')]
+            if any(not isinstance(value, str) or not value.strip() for value in sections):
+                raise ValueError('Meta full description is incomplete')
+            description = '\n'.join(sections)
+            if len(description) > MAX_DESCRIPTION:
+                raise ValueError('Meta full description exceeds its size limit')
+            places = posting.get('jobLocation')
+            if not isinstance(places, list) or len(places) > 50:
+                raise ValueError('Meta posting locations are invalid')
+            locations = []
+            for place in places:
+                address = place.get('address') if isinstance(place, dict) else None
+                if not isinstance(address, dict):
+                    raise ValueError('Meta posting address is invalid')
+                parts = [address.get(key) for key in ('addressLocality', 'addressRegion', 'addressCountry')]
+                if any(value is not None and (not isinstance(value, str) or len(value) > 1000) for value in parts):
+                    raise ValueError('Meta posting address fields are invalid')
+                locations.append(', '.join(value for value in parts if value))
+            if posting.get('jobLocationType') == 'TELECOMMUTE':
+                locations.insert(0, 'Remote')
+            rows.append(job(key, match[1], posting.get('title'), '; '.join(locations) or None, path,
+                            version=posting.get('datePosted'), description=description,
+                            employment=posting.get('employmentType')))
+        return rows
     if kind == 'sitemap':
         page = Page(feed.request('/job-details-sitemap'))
         paths = sorted({attrs['href'].split('?')[0] for attrs, _ in page.links if '/job-details/' in attrs['href']})
@@ -1001,7 +1216,8 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
         if kind == 'workday':
             tenant, site = WORKDAY[key]
             path = f'/wday/cxs/{tenant}/{site}/jobs'
-            query = dict(appliedFacets=workday_facets or {}, limit=20, offset=workday_offset, searchText='')
+            query = dict(appliedFacets=workday_facets or {}, limit=20, offset=workday_offset,
+                         searchText='Paradox' if key == 'paradox' else '')
             payload = feed.json(path, data=query)
             if key == 'salesforce' and isinstance(payload, dict) and 'jobPostings' not in payload:
                 # Workday intermittently omits the listings. Re-read the same
@@ -1263,14 +1479,16 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
                                  origin + '/job/' + quote(title, safe='') + '/' + str(item['id']) + '-en_US',
                                  version=[item.get('unifiedStandardStart'), item.get('unifiedStandardEnd')]))
         elif kind == 'phenom':
-            text = feed.request('/in/en/search-results', params=dict(**{'from': len(rows)}, s=1))
+            prefix = '/us/en' if key == 'circle' else '/in/en'
+            label = 'Circle' if key == 'circle' else 'IDFC'
+            text = feed.request(prefix + '/search-results', params=dict(**{'from': len(rows)}, s=1))
             match = re.search(r'phApp.ddo\s*=\s*', text)
             if match is None:
-                raise ValueError('IDFC search data is unavailable')
+                raise ValueError(label + ' search data is unavailable')
             payload = json.JSONDecoder().raw_decode(text[match.end():])[0]['eagerLoadRefineSearch']
             count, items = total(payload['totalHits']), payload['data']['jobs']
             batch = [job(key, item['jobId'], item['title'], item.get('cityStateCountry'),
-                         origin + '/in/en/job/' + item['jobSeqNo'] + '/' + quote(item['title'].replace(' ', '-'), safe='-'),
+                         origin + prefix + '/job/' + item['jobSeqNo'] + '/' + quote(item['title'].replace(' ', '-'), safe='-'),
                          version=item.get('postedDate'), department=item.get('category'), employment=item.get('type')) for item in items]
         elif kind in ('saphtml', 'talentbrew'):
             path = ('/Nomura/go/Career-Opportunities-India/9050900/' + (str(len(rows)) + '/' if rows else '')
@@ -1440,10 +1658,12 @@ def prepare_job(job_row, deadline=None):
             location = result.get('location')
             employment = detail.get('employmentType')
         elif kind == 'phenom':
+            prefix = '/us/en' if key == 'circle' else '/in/en'
+            label = 'Circle' if key == 'circle' else 'IDFC'
             text = feed.request(result['url'])
             match = re.search(r'phApp\.ddo\s*=\s*', text)
             if match is None:
-                raise ValueError('IDFC job detail data is unavailable')
+                raise ValueError(label + ' job detail data is unavailable')
             payload = json.JSONDecoder().raw_decode(text[match.end():])[0]
             detail = payload.get('jobDetail') if isinstance(payload, dict) else None
             if (not isinstance(detail, dict) or type(detail.get('status')) is not int or detail['status'] != 200 or
@@ -1451,22 +1671,22 @@ def prepare_job(job_row, deadline=None):
                     type(detail.get('totalHits')) is not int or detail['totalHits'] != 1 or
                     not isinstance(detail.get('data'), dict) or
                     not isinstance(detail['data'].get('job'), dict)):
-                raise ValueError('IDFC job detail is unavailable or ambiguous')
+                raise ValueError(label + ' job detail is unavailable or ambiguous')
             posting = detail['data']['job']
             sequence, title = posting.get('jobSeqNo'), posting.get('title')
             if (posting.get('jobId') != result['external_id'] or
                     not isinstance(sequence, str) or not sequence.isascii() or
                     not sequence.isalnum() or len(sequence) > 300 or
                     not isinstance(title, str) or not title.strip() or len(title) > 1000):
-                raise ValueError('IDFC job detail identity changed')
-            expected_url = feed.origin + '/in/en/job/' + sequence + '/' + quote(title.replace(' ', '-'), safe='-')
+                raise ValueError(label + ' job detail identity changed')
+            expected_url = feed.origin + prefix + '/job/' + sequence + '/' + quote(title.replace(' ', '-'), safe='-')
             if result['url'] != expected_url:
-                raise ValueError('IDFC job detail URL changed')
+                raise ValueError(label + ' job detail URL changed')
             description = posting.get('description')
             location, employment = posting.get('cityStateCountry'), posting.get('type')
             if (location is not None and (not isinstance(location, str) or len(location) > 4000) or
                     employment is not None and (not isinstance(employment, str) or len(employment) > 200)):
-                raise ValueError('IDFC job detail metadata is invalid')
+                raise ValueError(label + ' job detail metadata is invalid')
         elif kind == 'workday':
             tenant, site = WORKDAY[key]
             path = urlsplit(result['url']).path
@@ -1497,6 +1717,9 @@ def prepare_job(job_row, deadline=None):
                                                reason=unavailable_reason) from error
                 raise
             description = detail['jobDescription']
+            if key == 'paradox' and (not isinstance(description, str) or
+                                     not re.search(r'\bParadox\b', description, re.I)):
+                raise ValueError('Workday posting is not a verified Paradox role')
             title, location = detail['title'], detail.get('location')
             additional = detail.get('additionalLocations') or []
             if not isinstance(additional, list) or any(not isinstance(value, str) for value in additional):

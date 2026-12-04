@@ -199,7 +199,7 @@ class SaasSourceTests(unittest.TestCase):
                 prepared = sources.prepare_job(dict(row, raw_json=json.dumps(row['raw_json'])))
             self.assertIn('FINAL REQUIREMENT', pipeline.extract_job_description(prepared))
 
-    def test_catalog_import_is_idempotent_and_meta_cannot_fetch(self):
+    def test_catalog_import_is_idempotent_and_unverified_sources_cannot_fetch(self):
         with closing(sqlite3.connect(':memory:')) as conn:
             conn.execute('PRAGMA foreign_keys=ON')
             conn.executescript(pipeline.SCHEMA)
@@ -213,8 +213,10 @@ class SaasSourceTests(unittest.TestCase):
             for name in ('Salesforce', 'Adobe', 'Spotify', 'Slack', 'Airbnb', 'Notion', 'Figma', 'Asana', 'Dropbox'):
                 self.assertEqual(states[name], 1)
             self.assertEqual(states['Zoom'], 1)
-            self.assertEqual(states['Meta'], 0)
+            for name in ('Meta', 'Circle', 'Microsoft', 'Paradox'):
+                self.assertEqual(states[name], 1)
             self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
-        with patch.object(sources.requests.Session, 'request') as request, self.assertRaises(ValueError):
-            sources.fetch('meta')
-        request.assert_not_called()
+        for source in ('clutch',):
+            with patch.object(sources.requests.Session, 'request') as request, self.assertRaises(ValueError):
+                sources.fetch(source)
+            request.assert_not_called()

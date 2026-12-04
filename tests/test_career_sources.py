@@ -768,9 +768,11 @@ class CareerSourceTests(unittest.TestCase):
                 sources.fetch('idfc')
 
     def test_no_guessed_sources_or_unverified_sources(self):
-        for key in ('unknown', 'icici', 'futuresfirst'):
-            with self.assertRaises(ValueError):
-                sources.fetch(key)
+        for key in ('unknown', 'clutch'):
+            with patch.object(sources.requests.Session, 'request') as request:
+                with self.assertRaises(ValueError):
+                    sources.fetch(key)
+                request.assert_not_called()
 
     def test_idfc_detail_uses_embedded_full_description_and_checks_identity(self):
         candidate = sources.job('idfc', 'P-1', 'DevOps Engineer', 'India',

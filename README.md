@@ -882,11 +882,25 @@ advertised count changed during collection; Netflix repeated some paginated IDs.
 Validated observations were retained with warnings under the existing ingestion
 policy; these checks do not establish complete, stable worldwide snapshots.
 
-Microsoft's current public `/api/pcsx/search` protocol and structured full
-job descriptions are supported with offline tests. Single-page live checks passed,
-but the subsequent full-feed check returned HTTP 429, so Microsoft remains
-unavailable pending successful end-to-end verification. Meta's public page still
-has no verified listing connector. No access checks or rate limits are bypassed.
+Microsoft's public `/api/pcsx/search` listing protocol and structured full job
+descriptions passed live verification. Microsoft is enabled for the existing
+additive observation policy: rate limits or changing listing counts retain only
+validated jobs, report incomplete coverage, and never close unseen jobs.
+Circle's official career site moved to `careers.circle.com`; its `/us/en`
+paginated listings and full descriptions use the existing Phenom connector.
+Meta's officially published `/jobsearch/sitemap.xml` links to canonical job pages
+with structured employer identity, responsibilities, and qualifications. These
+full sections are retained together. Its large inventory uses the existing
+bounded additive recovery policy, reporting incomplete coverage if a pass stops
+before reading every page; unseen jobs are never closed.
+Paradox's official careers link redirects to Workday. Its connector is limited
+to the official Paradox search and rejects descriptions that do not name Paradox;
+unrelated Workday roles are not fetched through this company record.
+All six sources are registered for activation through the existing verified-
+catalog sync, preserving company IDs and subscriptions. Clutch's saved career
+URL returns 404 and its published sitemap contains no careers feed.
+No access checks,
+rate limits, or full-description validation are bypassed.
 
 Target companies offers case-insensitive name search. Disabled companies are
 visible only to admins in Settings and dashboard subscriptions; regular users see
@@ -900,11 +914,16 @@ Lever snapshots omit duplicate HTML fields only when usable plain versions
 exist; complete descriptions, requirement lists and employment metadata remain.
 This brings the verified Paytm snapshot below the existing 2 MiB transfer limit.
 
-ICICI's encoded API response does not yet have a verified decoder. Futures
-First's listing feed is reachable, but its listings have empty descriptions and
-the inspected application page did not expose a usable full description. They appear as "Automatic fetching
-unavailable" and cannot be subscribed to or fetched until a verified connector
-is available. Their presence in the catalog is not a claim of working automation.
+ICICI's anonymous featured-job feed is decoded with the public client's AES-GCM
+response format, using cryptography and an in-memory transport key read from its
+verified client. No JavaScript is executed and no authentication credentials are
+used. Both standard and encoded custom descriptions are preserved as readable
+text; deleted postings are excluded. Featured jobs are partial observations,
+never a complete inventory or evidence for closing unseen jobs.
+Futures First uses its official paginated listing feed and full descriptions
+from `futuresfirst.com/job-details/`, identifying requests as StudentConnect.
+Both sources are enabled through the existing catalog sync, preserving company
+IDs and subscriptions. Clutch remains unavailable until an official feed is verified.
 Morgan Stanley's connector covers its public student/graduate feed; Nomura's
 connector covers its official India listings. JioHotstar uses the shared JioStar
 career board, which includes roles for other JioStar businesses. Other new feeds

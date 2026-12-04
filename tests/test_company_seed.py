@@ -84,8 +84,8 @@ class CompanySeedTests(unittest.TestCase):
             sources = dict(conn.execute('SELECT career_source,active FROM companies WHERE career_source IS NOT NULL'))
             for key in ('pwc', 'google', 'amazon', 'apple', 'netflix', 'microsoft', 'meta'):
                 self.assertIn(key, sources)
-            self.assertEqual(sources['microsoft'], 0)
-            self.assertEqual(sources['meta'], 0)
+            self.assertEqual(sources['microsoft'], 1)
+            self.assertEqual(sources['meta'], 1)
             self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(), [])
             with self.assertRaises(sqlite3.IntegrityError):
                 conn.execute("INSERT INTO companies(name,ats_type,board_slug,career_source) VALUES('Duplicate','greenhouse','duplicate','pwc')")
@@ -139,7 +139,7 @@ class CompanySeedTests(unittest.TestCase):
             self.assertEqual(fetched_companies['Wabi'][:2], ('ashby', 'wabi'))
             self.assertEqual(set(row[0] for row in conn.execute('SELECT career_source FROM companies WHERE career_source IS NOT NULL')), set(SOURCES))
             self.assertEqual(conn.execute("SELECT name,active FROM companies WHERE career_source IN ('icici','futuresfirst') ORDER BY name").fetchall(),
-                             [('Futures First', 0), ('ICICI Bank', 0)])
+                             [('Futures First', 1), ('ICICI Bank', 1)])
             self.assertEqual(conn.execute("SELECT name,active FROM companies WHERE career_source IN ('wipro','jpmorgan') ORDER BY name").fetchall(),
                              [('JPMorgan Chase', 1), ('Wipro', 1)])
             self.assertEqual({key for key, active in conn.execute(
@@ -152,7 +152,8 @@ class CompanySeedTests(unittest.TestCase):
             apply_migrations(conn)
             with redirect_stdout(io.StringIO()):
                 seed_companies(conn)
-            conn.execute("UPDATE companies SET active=0 WHERE career_source IN ('wipro','jpmorgan','pwc')")
+            identities = dict(conn.execute("SELECT career_source,id FROM companies WHERE career_source IN ('circle','microsoft','meta','paradox','futuresfirst','icici')"))
+            conn.execute("UPDATE companies SET active=0 WHERE career_source IN ('wipro','jpmorgan','pwc','circle','microsoft','meta','paradox','futuresfirst','icici')")
             with redirect_stdout(io.StringIO()):
                 seed_companies(conn)
                 seed_companies(conn)
@@ -160,9 +161,10 @@ class CompanySeedTests(unittest.TestCase):
             self.assertEqual(states['wipro'], 1)
             self.assertEqual(states['jpmorgan'], 1)
             for key in ('xapo', 'counterpart', 'clearer', 'metabase', 'coinmarketcap',
-                        'superside', 'fingerprint', 'vrchat', 'kinsta', 'raya'):
+                        'superside', 'fingerprint', 'vrchat', 'kinsta', 'raya', 'circle', 'microsoft', 'meta', 'paradox', 'futuresfirst', 'icici'):
                 self.assertEqual(states[key], 1)
-            for key in ('pwc', 'icici', 'futuresfirst', 'microsoft', 'meta'):
+            self.assertEqual(dict(conn.execute("SELECT career_source,id FROM companies WHERE career_source IN ('circle','microsoft','meta','paradox','futuresfirst','icici')")), identities)
+            for key in ('pwc', 'clutch'):
                 self.assertEqual(states[key], 0)
 
     def test_offline_import_backs_up_before_migration_without_overwriting_backups(self):

@@ -46,7 +46,26 @@ class ObservationEndpointTests(CloudEndpointTests):
             self.assertEqual(self.call('sync-catalog', {'sources': ['hsbc']}).status_code, 200)
         self.assertEqual(self.conn.execute("SELECT count(*) FROM companies WHERE career_source='hsbc'").fetchone()[0], 1)
         self.assertEqual(self.call('sync-catalog', {'sources': ['unknown']}).status_code, 400)
-        self.assertEqual(self.call('sync-catalog', {'sources': ['meta']}).status_code, 400)
+        for source in ('clutch',):
+            self.assertEqual(self.call('sync-catalog', {'sources': [source]}).status_code, 400)
+
+    def test_catalog_enables_recovered_sources_in_place_without_changing_settings(self):
+        sources = ('circle', 'microsoft', 'meta', 'paradox', 'futuresfirst', 'icici')
+        self.conn.executemany(
+            "INSERT INTO companies(name,ats_type,board_slug,career_source,active) VALUES(?,'greenhouse',?,?,0)",
+            [(source, 'career-site-' + source, source) for source in sources])
+        identities = dict(self.conn.execute("SELECT career_source,id FROM companies WHERE career_source IS NOT NULL"))
+        self.conn.execute('INSERT INTO company_subscriptions VALUES(1,?,?)', (identities['circle'], NOW.isoformat()))
+        self.conn.commit()
+        settings = [tuple(row) for row in self.conn.execute('SELECT * FROM user_settings')]
+        for _ in range(2):
+            self.assertEqual(self.call('sync-catalog', {'sources': list(sources)}).status_code, 200)
+        self.assertEqual(dict(self.conn.execute('SELECT career_source,id FROM companies WHERE career_source IS NOT NULL')), identities)
+        self.assertEqual(dict(self.conn.execute('SELECT career_source,active FROM companies WHERE career_source IS NOT NULL')),
+                         dict.fromkeys(sources, 1))
+        self.assertEqual([tuple(row) for row in self.conn.execute('SELECT user_id,company_id FROM company_subscriptions')],
+                         [(1, identities['circle'])])
+        self.assertEqual([tuple(row) for row in self.conn.execute('SELECT * FROM user_settings')], settings)
 
     def test_catalog_reactivates_only_verified_worldwide_existing_sources(self):
         from backend import matching_tasks

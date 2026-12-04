@@ -83,7 +83,7 @@ class AdminIntegrationTests(unittest.TestCase):
         for index in range(50):
             company_id = self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only,career_source) VALUES(?,'lever',?,?,?,?)",
                 ('HealthCo %03d' % index, 'healthco-%d' % index, int(index != 47), int(index == 46),
-                 'icici' if index == 48 else None)).lastrowid
+                 'clutch' if index == 48 else None)).lastrowid
             if index in (45, 46, 47):
                 continue
             state = 'failed' if index in (40, 49) else 'running' if index in (42, 43) else 'idle' if index == 44 else 'success'
@@ -340,11 +340,15 @@ class AdminIntegrationTests(unittest.TestCase):
 
     def test_company_validation_prevents_urls_and_known_unavailable_activation(self):
         original=self.conn.execute('SELECT COUNT(*) FROM companies').fetchone()[0]
-        for slug,source in [('https://evil.example/path',''),('career-site-icici','icici')]:
+        for slug,source in [('https://evil.example/path',''),('career-site-clutch','clutch')]:
             self.post('/admin/companies/save',dict(name='New',ats_type='lever',board_slug=slug,career_source=source,active='on'))
         self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM companies').fetchone()[0],original)
         self.post('/admin/companies/save',dict(name='New',ats_type='lever',board_slug='synthetic-new',active='on'))
         self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM companies').fetchone()[0],original+1)
+        for source in ('icici', 'futuresfirst'):
+            self.post('/admin/companies/save',dict(name=source,ats_type='lever',
+                board_slug='career-site-'+source,career_source=source,active='on'))
+            self.assertEqual(self.conn.execute('SELECT active FROM companies WHERE career_source=?', (source,)).fetchone()[0],1)
 
     def test_verification_email_and_single_use_redemption(self):
         self.second_user()
