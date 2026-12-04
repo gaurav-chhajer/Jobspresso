@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -113,7 +114,7 @@ class _QueuedClient:
         self.client.close()
 
 
-def _fetch_loop(client, stop):
+def _fetch_loop(client, stop, slots=None):
     next_discovery = 0
     while not stop.is_set():
         started = time.monotonic()
@@ -126,8 +127,12 @@ def _fetch_loop(client, stop):
                 except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError) as error:
                     logger.error('Web discovery stopped: error=%s; direct feed recovery continues', type(error).__name__)
         try:
-            fetch_recovery.run_round(client, started + worker.MATCHING_SECONDS, stop)
-        except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError) as error:
+            if slots is None:
+                fetch_recovery.run_round(client, started + worker.MATCHING_SECONDS, stop)
+            else:
+                fetch_recovery.run_round(client,started+worker.MATCHING_SECONDS,stop,slots=slots)
+        except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
+            worker.report_health(client,'fetch','failed',error_code='worker_error')
             logger.error('Fetch recovery deferred: error=%s; durable work retained', type(error).__name__)
         delay = max(0, started + FETCH_RECOVERY_POLL_SECONDS - time.monotonic())
         logger.info("Fetch recovery checks due companies again in %.1f seconds.", delay)
@@ -179,6 +184,7 @@ def _scoring_supervisor(writes, stop, ready, provider="groq"):
     """Reconnect the scoring client after failures while preserving email pause state."""
     email_state = {"paused": False}
     quota = QuotaState()
+    status = 0
     while not stop.is_set():
         client = None
         scorer = None
@@ -186,11 +192,16 @@ def _scoring_supervisor(writes, stop, ready, provider="groq"):
         try:
             client = _QueuedClient(writes, stop, ready)
             if provider == "deterministic":
+                worker.verify_scoring_contract(client)
                 from backend.local_embeddings import LocalScorer
                 scorer = LocalScorer()
                 status = _score_loop(client, stop, ready, email_state, quota, scorer=scorer)
             else:
                 status = _score_loop(client, stop, ready, email_state, quota)
+        except worker.ScoringContractMismatch:
+            worker.report_health(client, 'score', 'failed', error_code='worker_error')
+            logger.error('Scoring contract mismatch; deploy matching tested worker and server versions. '
+                         'Jobs remain queued; fetching continues.')
         except Exception as error:
             status = 1
             if (provider == 'deterministic' and scorer is None and
@@ -225,27 +236,54 @@ def _scoring_supervisor(writes, stop, ready, provider="groq"):
                            SCORING_RECONNECT_SECONDS)
             if stop.wait(SCORING_RECONNECT_SECONDS):
                 break
-    return int(email_state["paused"])
+    return int(bool(status) or email_state["paused"])
+
+
+def _catalog_loop(client,stop,slots):
+    from scripts import catalog_recovery
+    while not stop.is_set():
+        started=time.monotonic()
+        worker.report_health(client,'catalog','running')
+        try:
+            counts=catalog_recovery.run_round(client,started+worker.MATCHING_SECONDS,stop,slots=slots)
+            worker.report_health(client,'catalog','idle',job_count=counts.get('saved',0))
+        except (requests.RequestException,RuntimeError,ValueError,KeyError,TypeError,OSError,sqlite3.Error) as error:
+            worker.report_health(client,'catalog','failed',error_code='worker_error')
+            logger.error('Catalog recovery deferred: error=%s; durable work retained',type(error).__name__)
+        if stop.wait(max(0,started+FETCH_RECOVERY_POLL_SECONDS-time.monotonic())):
+            break
+    return 0
+
+
+def _catalog_supervisor(writes,stop,ready,slots):
+    client=_QueuedClient(writes,stop,ready)
+    try:
+        return _catalog_loop(client,stop,slots)
+    finally:
+        client.close()
 
 
 def run_queued(provider="groq"):
-    """One fetcher and one scoring/email consumer share the existing persisted queue."""
+    """Independent source/catalog/scoring loops share bounded downloads and serial writes."""
     stop, ready = threading.Event(), threading.Event()
     writes = threading.Lock()
-    statuses = [0, 0]  # Each slot has one writer; the owner reads only after joining.
+    slots=threading.BoundedSemaphore(worker.MAX_FETCH_WORKERS)
+    statuses = [0, 0, 0]  # Each slot has one writer; the owner reads only after joining.
 
     def run(index):
         client = None
         try:
             if index == 0:
                 client = _QueuedClient(writes, stop, ready)
-                statuses[index] = _fetch_loop(client, stop)
-            else:
+                statuses[index] = _fetch_loop(client, stop,slots)
+            elif index==1:
                 statuses[index] = _scoring_supervisor(writes, stop, ready, provider=provider)
+            else:
+                statuses[index]=_catalog_supervisor(writes,stop,ready,slots)
         except Exception as error:
             statuses[index] = 1
             logger.error("%s loop stopped (%s); inspect logs before restarting. The other loop remains independent.",
-                         "Fetch" if index == 0 else "Scoring/email", type(error).__name__)
+                         ('Fetch','Scoring/email','Catalog')[index],type(error).__name__)
         finally:
             if client is not None:
                 try:
@@ -256,7 +294,7 @@ def run_queued(provider="groq"):
 
     with exclusive_cycle(LOCK_PATH):
         threads = [threading.Thread(target=run, args=(index,), name=name, daemon=True)
-                   for index, name in enumerate(("hosted-fetch", "hosted-score-email"))]
+                   for index, name in enumerate(("hosted-fetch", "hosted-score-email",'hosted-catalog'))]
         started = []
         try:
             for thread in threads:

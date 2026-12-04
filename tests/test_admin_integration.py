@@ -15,6 +15,30 @@ NOW = datetime(2026, 11, 14, 8, tzinfo=timezone.utc)
 
 
 class AdminIntegrationTests(unittest.TestCase):
+    def test_ats_board_catalog_is_searchable_paginated_and_admin_only(self):
+        self.conn.executemany('''INSERT INTO ats_board_catalog
+            (platform,company_name,url,reported_live,reported_job_count,source_sha256,imported_at)
+            VALUES('ashby',?,?,1,3,?,?)''',
+            [('Catalog %03d' % i, 'https://jobs.ashbyhq.com/catalog-%d' % i, 'a' * 64, NOW.isoformat())
+             for i in range(35)])
+        self.conn.commit()
+        first = self.client.get('/admin/area/boards?q=Catalog')
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(b'35 boards registered', first.data)
+        self.assertIn(b'Catalog verification', first.data)
+        self.assertIn(b'Pending: 35', first.data)
+        self.assertIn(b'Fetch state', first.data)
+        self.assertNotIn(b'Registration does not activate',first.data)
+        self.assertIn(b'Catalog 000', first.data)
+        self.assertNotIn(b'Catalog 034', first.data)
+        second = self.client.get('/admin/area/boards?q=Catalog&p=2')
+        self.assertIn(b'Catalog 034', second.data)
+        self.assertNotIn(b'Catalog 000', second.data)
+        self.assertNotIn(b'Catalog 000', self.client.get('/admin/area/boards?q=NoMatch').data)
+        self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
+        self.conn.commit()
+        self.assertEqual(self.client.get('/admin/area/boards').status_code, 403)
+
     def test_reenabled_user_and_company_reopen_matching_work(self):
         from backend import matching_tasks
         self.second_user()
@@ -69,6 +93,7 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertEqual(clamped.data.count(b'class="co-row"'), 7)
         for field in ('status', 'health', 'source', 'sort'):
             self.assertEqual(self.client.get('/admin/area/companies?' + field + '=invalid').status_code, 400)
+
         reset = self.client.get('/admin/area/companies?q=PageCo&status=inactive&reset=1&p=2')
         self.assertIn(b'Showing 30 of 47 companies', reset.data)
         last_id = self.conn.execute("SELECT id FROM companies WHERE name='PageCo 046'").fetchone()[0]
@@ -78,6 +103,24 @@ class AdminIntegrationTests(unittest.TestCase):
         for order in ('jobs', 'subscribers'):
             response = self.client.get('/admin/area/companies?q=PageCo&sort=' + order)
             self.assertLess(response.data.index(b'PageCo 046'), response.data.index(b'PageCo 000'))
+
+    def test_catalog_filters_use_daily_source_proof_and_preserve_failure_visibility(self):
+        board=self.conn.execute("INSERT INTO ats_board_catalog(platform,company_name,url,source_sha256,imported_at) VALUES('ashby','Daily Catalog','https://jobs.ashbyhq.com/daily-catalog',?,?)",('a'*64,NOW.isoformat())).lastrowid
+        company=self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,catalog_board_id) VALUES('Daily Catalog','ashby','https://jobs.ashbyhq.com/daily-catalog',?)",(board,)).lastrowid
+        self.conn.execute('UPDATE ats_board_catalog SET company_id=? WHERE id=?',(company,board))
+        stamp=(NOW-timedelta(hours=24)).isoformat()
+        self.conn.execute("INSERT INTO ats_board_ingestion(board_id,state,fetched_at,updated_at,last_success_at) VALUES(?,'verified',?,?,?)",(board,stamp,stamp,stamp))
+        self.conn.commit()
+        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=ok')
+        self.assertIn(b'Showing 1 of 1 companies',page.data)
+        self.conn.execute("UPDATE ats_board_ingestion SET state='failed',error_code='network_error' WHERE board_id=?",(board,))
+        self.conn.commit()
+        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=bad')
+        self.assertIn(b'Showing 1 of 1 companies',page.data)
+        self.conn.execute("UPDATE ats_board_ingestion SET state='verified',error_code='',fetched_at=? WHERE board_id=?",((NOW-timedelta(hours=49)).isoformat(),board))
+        self.conn.commit()
+        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=bad')
+        self.assertIn(b'Showing 1 of 1 companies',page.data)
 
     def test_company_health_filters_cover_the_full_catalog(self):
         for index in range(50):

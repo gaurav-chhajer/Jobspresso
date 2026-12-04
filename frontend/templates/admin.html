@@ -4,14 +4,17 @@
 {% macro company_form(c=none) %}<form method="post" action="{{ url_for('admin.company_save') }}" class="page-form spaced">{{ csrf() }}
 <input type="hidden" name="company_id" value="{{ c.id if c else 0 }}">
 <label class="field">Company name<input name="name" maxlength="200" required value="{{ c.name if c else '' }}"></label>
+{% if c and c.catalog_board_id %}<label class="field">ATS type<input name="ats_type" readonly value="{{ c.ats_type }}"></label><label class="field">Board URL<input name="board_slug" readonly value="{{ c.board_slug }}"></label><input type="hidden" name="career_source" value=""><p class="sub">This verified catalog board keeps its source identity. Disable Active to pause fetching, or edit its display name.</p>{% else %}
 <label class="field">ATS type<select name="ats_type">{% for ats in ['greenhouse','lever','ashby'] %}<option value="{{ ats }}" {% if c and c.ats_type==ats %}selected{% endif %}>{{ ats|title }}</option>{% endfor %}</select></label>
 <label class="field">Board identifier<input name="board_slug" maxlength="150" required value="{{ c.board_slug if c else '' }}" pattern="[A-Za-z0-9_-]+"></label>
 <label class="field">Registered career source<select name="career_source"><option value="">Direct ATS board</option>{% for source in source_options %}<option {% if c and c.career_source==source %}selected{% endif %}>{{ source }}</option>{% endfor %}</select></label>
-<p class="sub">Registered sources use board identifier career-site-SOURCE. Existing board identities cannot be changed; create another board instead.</p>
+<p class="sub">Registered sources use board identifier career-site-SOURCE. Existing board identities cannot be changed; create another board instead.</p>{% endif %}
 <label><input type="checkbox" name="active" {% if c and c.active %}checked{% endif %}> Active</label><label><input type="checkbox" name="discovery_only" {% if c and c.discovery_only %}checked{% endif %}> Discovery only</label><button class="btn">Save company</button></form>{% endmacro %}
 {% block admin_content %}
 <h1>{{ admin_title }}</h1>
-{% if admin_page in ['overview','system'] %}<section class="card"><h2>Worker health</h2><p class="sub">Worker report times are shown in IST. More than 15 minutes without a worker update is stale. Company successes become stale after one hour. Feeds target a 30-minute refresh while the worker is online; long passes can exceed this. Coverage incomplete means validated jobs were saved but the full source could not be confirmed.</p>{% for key,label in [('fetch','Company fetching'),('score','Live scoring')] %}{% set h=worker_health.get((key,0)) %}<p><b>{{ label }}: {{ h.display_state if h else 'Not reported' }}</b> &middot; Last report: {{ h.updated_at|admin_time if h else 'Not reported' }}{% if h and h.error_code %} &middot; {{ h.error_code }}{% endif %}</p>{% endfor %}</section>{% endif %}
+{% if admin_page=='companies' %}<p class="sub"><a href="{{ url_for('admin.page',page='boards') }}">ATS board catalog: {{ board_catalog_total }} registered boards</a></p>{% elif admin_page=='boards' %}<p class="sub">{{ board_catalog_total }} boards registered. CSV live status and job counts are imported observations, not a fresh verification. The catalog worker verifies sources before activation and hosts eligible jobs. Existing company links retain their worker. Pending and unavailable boards are not confirmed successes.</p>{% endif %}
+{% if admin_page=='boards' %}<p class="sub">{% for state,count in catalog_states %}{{ state }}: {{ count }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>{% endif %}
+{% if admin_page in ['overview','system','boards'] %}<section class="card"><h2>Worker health</h2><p class="sub">Worker report times are shown in IST. More than 15 minutes without a worker update is stale. Existing feeds target a 30-minute refresh and become stale after one hour. Catalog boards target a daily refresh and become stale after 48 hours. Long passes can exceed these targets. Coverage incomplete means validated jobs were saved but the full source could not be confirmed.</p>{% for key,label in [('fetch','Company fetching'),('catalog','Catalog verification'),('score','Live scoring')] %}{% set h=worker_health.get((key,0)) %}<p><b>{{ label }}: {{ h.display_state if h else 'Not reported' }}</b> &middot; Last report: {{ h.updated_at|admin_time if h else 'Not reported' }}{% if h and h.error_code %} &middot; {{ h.error_code }}{% endif %}</p>{% endfor %}</section>{% endif %}
 {% if admin_page=='overview' %}{% set o=overview %}
 <div class="alerts">{% if board_check_failures %}<a class="al" href="{{ url_for('admin.page',page='companies') }}">{{ board_check_failures }} unavailable board checks</a>{% endif %}{% if o.failed %}<a class="al" href="{{ url_for('admin.page',page='queue') }}">{{ o.failed }} failed matching tasks</a>{% endif %}{% if mail_paused %}<a class="al" href="{{ url_for('admin.page',page='email') }}">Email sending is paused</a>{% endif %}</div>
 <div class="kgrid">{% for label,value in [('Users',o.total),('Verified',o.verified),('Active in 7 days',o.active)] %}<div class="card stat"><p class="sub">{{ label }}</p><b>{{ value }}</b></div>{% endfor %}</div>
@@ -32,12 +35,12 @@
 
 {# 1. Pipeline status: two worker signals on one line, long explanation tucked away #}
 <section class="co-health" aria-label="Worker health">
-  {% for key,label in [('fetch','Company fetching'),('score','Live scoring')] %}{% set wh = worker_health.get((key,0)) %}
+  {% for key,label in [('fetch','Company fetching'),('catalog','Catalog verification'),('score','Live scoring')] %}{% set wh = worker_health.get((key,0)) %}
   <div class="co-health-item"><span class="dot {{ 'ok' if wh and not wh.error_code else ('bad' if wh else 'none') }}" aria-hidden="true"></span>
     <div><b>{{ label }}</b><small>{{ wh.display_state if wh else 'Not reported' }}{% if wh %} · last report {{ wh.updated_at|admin_time }}{% endif %}{% if wh and wh.error_code %} · {{ wh.error_code }}{% endif %}</small></div></div>
   {% endfor %}
   <details class="co-help"><summary>How to read this page</summary>
-    <p class="sub">Times are IST. A worker with no update for 15+ minutes is stale. Fetching targets five-minute intervals; long passes can exceed this. "Running" does not confirm that results were saved, and the last observed job is not proof that the latest fetch succeeded. Board-check results appear in the audit log.</p></details>
+    <p class="sub">Times are IST. A worker with no update for 15+ minutes is stale. Existing feeds target a 30-minute refresh; catalog boards target a daily refresh. Long passes can exceed these targets. "Running" does not confirm that results were saved, and the last observed job is not proof that the latest fetch succeeded. Board-check results appear in the audit log.</p></details>
 </section>
 
 {# 2. One control row: find, filter (with counts), sort, add #}

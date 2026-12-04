@@ -109,11 +109,26 @@ def prepare(company, deadline, stop):
     return serialized
 
 
-def prepared_feeds(conn, client, identities, deadline, stop):
+def prepare_with_slots(company, deadline, stop, slots):
+    """Share the established four-download limit with catalog ingestion."""
+    acquired=False
+    try:
+        while not acquired:
+            if stop.is_set() or time.monotonic()>=deadline-120:
+                raise RuntimeError('Source download cancelled before acquiring a slot')
+            acquired=slots.acquire(timeout=1)
+        return prepare(company,deadline,stop)
+    finally:
+        if acquired:
+            slots.release()
+
+
+def prepared_feeds(conn, client, identities, deadline, stop, *, slots=None):
     """Bound downloads/results; the caller alone journals and submits transfers."""
     executor = ThreadPoolExecutor(max_workers=worker.MAX_FETCH_WORKERS, thread_name_prefix='recovery-fetch')
     remaining = iter(identities)
     pending = {}
+    next_pulse=time.monotonic()+60
 
     def submit_next():
         if stop.is_set() or time.monotonic() >= deadline - 120:
@@ -132,7 +147,8 @@ def prepared_feeds(conn, client, identities, deadline, stop):
                 # Fence before downloading, just as in the sequential recovery path.
                 current = receipt(client, row['company_id'])
                 previous = current['token'] if current else None
-                future = executor.submit(prepare, json.loads(row['company']), deadline, stop)
+                future = (executor.submit(prepare_with_slots,json.loads(row['company']),deadline,stop,slots)
+                          if slots is not None else executor.submit(prepare,json.loads(row['company']),deadline,stop))
         except (requests.RequestException, ValueError, KeyError, TypeError, RuntimeError) as error:
             future.set_exception(error)
         pending[future] = (row, previous)
@@ -141,6 +157,9 @@ def prepared_feeds(conn, client, identities, deadline, stop):
         for _ in range(worker.MAX_FETCH_WORKERS):
             submit_next()
         while pending:
+            if time.monotonic()>=next_pulse:
+                worker.report_health(client,'fetch','running')
+                next_pulse=time.monotonic()+60
             completed, _ = wait(pending, timeout=30, return_when=FIRST_COMPLETED)
             while completed:
                 future = completed.pop()
@@ -220,7 +239,7 @@ def attempt(conn, client, row, deadline, stop, *, prepared=None):
                        company_id, payload['count'])
 
 
-def run_round(client, deadline, stop, *, path=STATE_PATH):
+def run_round(client, deadline, stop, *, path=STATE_PATH, slots=None):
     """One bounded attempt per due company; the scheduler owns subsequent attempts."""
     worker.report_health(client, 'fetch', 'running')
     with closing(connect(path)) as conn, ExitStack() as cleanup:
@@ -233,7 +252,7 @@ def run_round(client, deadline, stop, *, path=STATE_PATH):
             AND (due<=? OR (status='saved' AND last_success<=?))
             ORDER BY CASE WHEN status IN ('pending','transferring') THEN 0 ELSE 1 END,due,company_id""",
                             (now, now - REFRESH_SECONDS)).fetchall()
-        downloads = cleanup.enter_context(closing(prepared_feeds(conn, client, rows, deadline, stop)))
+        downloads = cleanup.enter_context(closing(prepared_feeds(conn, client, rows, deadline, stop,slots=slots)))
         for row, previous, future in downloads:
             try:
                 serialized = future.result()

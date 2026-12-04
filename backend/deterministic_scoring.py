@@ -9,8 +9,9 @@ from datetime import date
 from backend import matching_extraction as extraction
 
 
-SCORER_VERSION = "deterministic-v18"
+SCORER_VERSION = "deterministic-v20"
 WEIGHTS_VERSION = "weights-v3-clause-rubric"
+EVIDENCE_VERSION = "requirement-evidence-v11"
 WEIGHTS = {
     "must_have": 30,
     "nice_to_have": 10,
@@ -40,13 +41,19 @@ def _fraction(value):
     return round(min(1.0, max(0.0, value)), 4)
 
 
+def worker_contract():
+    """Expose only the versioned scoring components required by a remote worker."""
+    return dict(scorer=SCORER_VERSION, weights=WEIGHTS_VERSION, evidence=EVIDENCE_VERSION,
+                parser=extraction.PARSER_VERSION, taxonomy=extraction.TAXONOMY_VERSION)
+
+
 def cache_version(resume_text, as_of_date, embedding_revision):
     """Include the date when work duration or education eligibility can change."""
     if type(as_of_date) is not date or not isinstance(embedding_revision, str) or not embedding_revision.strip():
         raise ValueError("Cache version inputs are invalid")
     education_date_sensitive = any(section["name"] == "education" for section in extraction.split_sections(resume_text))
     date_key = as_of_date.isoformat() if extraction.has_current_experience_date(resume_text) or education_date_sensitive else "static"
-    return ":".join((SCORER_VERSION, WEIGHTS_VERSION, "requirement-evidence-v11", extraction.PARSER_VERSION,
+    return ":".join((SCORER_VERSION, WEIGHTS_VERSION, EVIDENCE_VERSION, extraction.PARSER_VERSION,
                      extraction.TAXONOMY_VERSION,
                      embedding_revision, date_key))
 
@@ -215,7 +222,7 @@ def score(resume_text, jd_text, semantic_similarity, *, job_title="", as_of_date
         spans.sort()
         groups = []
         for start, end, skill in spans:
-            if groups and re.fullmatch(r"\s*(?:,|/|,?\s*or)\s*", item["text"][groups[-1][-1][1]:start], re.I):
+            if groups and re.fullmatch(r"\s*(?:,|/|,?\s*or(?:\s+(?:other|another|similar|equivalent))?)\s*", item["text"][groups[-1][-1][1]:start], re.I):
                 groups[-1].append((start, end, skill))
             else:
                 groups.append([(start, end, skill)])
@@ -227,7 +234,11 @@ def score(resume_text, jd_text, semantic_similarity, *, job_title="", as_of_date
             example_list = bool(re.search(r"\(\s*e\.g\.,?[^()]*$", prefix, re.I))
             trailing_alternative = bool(re.match(r",?\s*or\s+(?:similar|equivalent|another|other)\b",
                                                   item["text"][group[-1][1]:], re.I))
-            if not (example_list or trailing_alternative or any(
+            explicit_choice = bool(re.search(
+                r"\b(?:any (?:one )?of|at least one of|one of)\s*(?:the following\s*)?"
+                r"(?:(?:tools|technologies|languages|frameworks|platforms|databases)\s*)?:?\s*$",
+                prefix, re.I))
+            if not (example_list or trailing_alternative or explicit_choice or any(
                     re.search(r"\bor\b", item["text"][left[1]:right[0]], re.I)
                     for left, right in zip(group, group[1:]))):
                 continue

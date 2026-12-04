@@ -249,7 +249,7 @@ def create_app(database_path=None, upload_dir=None):
             response.headers["Content-Security-Policy"] += (
                 f"; script-src 'nonce-{g.script_nonce}'; script-src-attr 'none'"
             )
-        if request.endpoint in ('workflow_monitor_page', 'jobs'):
+        if request.endpoint in ('workflow_monitor_page', 'jobs', 'settings_page'):
             response.headers['Content-Security-Policy'] += "; connect-src 'self'"
         if "timing_start" in g and g.get("user"):
             mark_time("finish")
@@ -509,12 +509,41 @@ def create_app(database_path=None, upload_dir=None):
             FROM funded_companies f WHERE julianday(f.published_at) BETWEEN julianday(?) AND julianday(?) ORDER BY f.published_at DESC LIMIT 100""", (data["user"]["id"], (utc_now()-timedelta(days=90)).isoformat(), utc_now().isoformat())).fetchall() if conn else []
         return render("funded", data)
 
+    @application.get('/settings/companies')
+    def company_options():
+        query=request.args.get('q','').strip()
+        try:
+            page=store.integer(request.args.get('p','1'),1,5000)
+            if len(query)>200 or any(ord(char)<32 for char in query):
+                raise ValueError('Invalid company search')
+        except ValueError:
+            return jsonify(error='Search companies with up to 200 characters and a valid page.'),400
+        conn=connection()
+        parameters=(g.account['is_admin'],store.like_pattern(query))
+        where="FROM companies WHERE (active=1 OR ?=1) AND name LIKE ? ESCAPE '\\'"
+        total=conn.execute('SELECT count(*) '+where,parameters).fetchone()[0]
+        pages=max(1,(total+11)//12)
+        page=min(page,pages)
+        rows=conn.execute('SELECT id,name,active '+where+' ORDER BY name,id LIMIT 12 OFFSET ?',
+                          (*parameters,(page-1)*12)).fetchall()
+        return jsonify(items=[dict(id=row['id'],name=row['name'],active=bool(row['active'])) for row in rows],
+                       total=total,page=page,pages=pages)
+
     @application.route("/settings", methods=["GET", "POST"])
     def settings_page():
         data = context()
         conn = connection() if database.is_file() else None
-        data["available_companies"] = conn.execute("""SELECT id,name,ats_type,board_slug,career_source,active FROM companies
-            WHERE active=1 OR ?=1 ORDER BY name,id LIMIT 1000""", (g.account["is_admin"],)).fetchall() if conn else []
+        query=request.args.get('company_search','').strip()
+        if len(query)>200 or any(ord(char)<32 for char in query):
+            return 'Search companies with up to 200 characters.',400
+        data['company_query']=query
+        owner=data['user']['id'] if data['user'] else 0
+        data["available_companies"] = conn.execute("""SELECT c.id,c.name,c.ats_type,c.board_slug,c.career_source,c.active FROM companies c
+            WHERE (c.active=1 OR ?=1) AND (c.name LIKE ? ESCAPE '\\' OR EXISTS(
+                SELECT 1 FROM company_subscriptions sub WHERE sub.user_id=? AND sub.company_id=c.id))
+            ORDER BY CASE WHEN EXISTS(SELECT 1 FROM company_subscriptions sub WHERE sub.user_id=? AND sub.company_id=c.id)
+                THEN 0 ELSE 1 END,c.name,c.id LIMIT 1000""",
+            (g.account["is_admin"],store.like_pattern(query),owner,owner)).fetchall() if conn else []
         data["subscriptions"] = {row[0] for row in conn.execute("SELECT company_id FROM company_subscriptions WHERE user_id=?", (data["user"]["id"],))} if data["user"] else set()
         data["preferences"] = json.loads(data["user"]["preferences_json"] or "{}") if data["user"] else {}
         data["location_suggestions"] = store.location_suggestions(conn) if conn else []
@@ -550,7 +579,15 @@ def create_app(database_path=None, upload_dir=None):
                 subscriptions_configured = int(data["settings"]["subscriptions_configured"])
             else:
                 company_ids = {store.integer(value, 1, 2147483647) for value in request.form.getlist("companies")}
-                if not company_ids.issubset({row["id"] for row in data["available_companies"] if row['active']}):
+                if len(company_ids)>1000:
+                    raise ValueError('Choose at most 1,000 selected companies or use Any available company')
+                available=set()
+                ordered=sorted(company_ids)
+                for offset in range(0,len(ordered),500):
+                    batch=ordered[offset:offset+500]
+                    available.update(row[0] for row in conn.execute('SELECT id FROM companies WHERE active=1 AND id IN ('+
+                        ','.join('?' for _ in batch)+')',batch))
+                if company_ids!=available:
                     raise ValueError("Select companies from the available list")
                 if company_scope not in ("any", "selected"):
                     raise ValueError("Choose a valid company preference")

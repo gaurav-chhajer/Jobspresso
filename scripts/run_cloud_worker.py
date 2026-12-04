@@ -54,6 +54,18 @@ class HostedOperationError(RuntimeError):
         super().__init__("Hosted operation failed (HTTP %s)" % status)
 
 
+class ScoringContractMismatch(RuntimeError):
+    """Worker and hosted scoring code must be deployed together before scoring."""
+
+
+def verify_scoring_contract(client):
+    from backend.deterministic_scoring import worker_contract
+    expected = worker_contract()
+    actual = client.call('scoring-contract')
+    if not isinstance(actual, dict) or actual != expected:
+        raise ScoringContractMismatch('Worker and hosted scoring contracts differ')
+
+
 class GroqKeyPool:
     """Run-local key selection and credential-free, revisioned status reporting."""
     requires_groq = True

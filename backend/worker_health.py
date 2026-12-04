@@ -5,8 +5,9 @@ from datetime import datetime, timedelta, timezone
 
 def save(conn, value):
     if (not isinstance(value, dict) or set(value) != {'worker', 'company_id', 'state', 'job_count', 'error_code'}
-            or value['worker'] not in ('fetch', 'score')
+            or value['worker'] not in ('fetch', 'score', 'catalog')
             or type(value['company_id']) is not int or not 0 <= value['company_id'] <= 2147483647
+            or value['worker']=='catalog' and value['company_id']!=0
             or value['state'] not in ('running', 'idle', 'failed', 'success')
             or type(value['job_count']) is not int or not 0 <= value['job_count'] <= 1000000
             or value['error_code'] not in ('', 'source_error', 'transfer_error', 'worker_error', 'coverage_incomplete')
@@ -26,6 +27,11 @@ def save(conn, value):
 
 def observations(conn, now):
     result = {}
+    managed={}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ats_board_ingestion'").fetchone():
+        managed={row['id']:dict(row) for row in conn.execute('''SELECT c.id,i.state,i.fetched_at,
+            i.last_success_at,i.saved_count,i.error_code FROM companies c LEFT JOIN ats_board_ingestion i
+            ON i.board_id=c.catalog_board_id WHERE c.catalog_board_id IS NOT NULL''')}
     for row in conn.execute('SELECT * FROM worker_health'):
         item = dict(row)
         item['display_state'] = ('Stale' if (not item['company_id'] or item['state'] == 'running')
@@ -38,10 +44,23 @@ def observations(conn, now):
                 and now - datetime.fromisoformat(item['updated_at']) > timedelta(hours=1)):
             item['display_state'] = 'Stale'
         result[(item['worker'], item['company_id'])] = item
+    # Catalog sources refresh daily; their receipt timestamp must not make a
+    # stopped legacy worker appear alive. Use the actual source observation.
+    for identity,source in managed.items():
+        if source['state'] is None:
+            continue
+        verified=source['state']=='verified'
+        display='Success' if verified else source['state'].replace('_',' ').title()
+        if verified and now-datetime.fromisoformat(source['fetched_at'])>timedelta(hours=48):
+            display='Stale'
+        result[('fetch',identity)]=dict(worker='fetch',company_id=identity,
+            state='success' if verified else 'failed',updated_at=source['fetched_at'],
+            last_success_at=source['last_success_at'],job_count=source['saved_count'],
+            error_code='' if verified else 'source_error',catalog_error_code=source['error_code'],display_state=display)
     fetch = result.get(('fetch', 0))
     if fetch and fetch['state'] == 'running':
         activity = max((item['updated_at'] for (worker, company), item in result.items()
-                        if worker == 'fetch' and company != 0), default=fetch['updated_at'])
+                        if worker == 'fetch' and company != 0 and company not in managed), default=fetch['updated_at'])
         if activity > fetch['updated_at']:
             fetch['updated_at'] = activity
             fetch['display_state'] = ('Stale' if now - datetime.fromisoformat(activity) > timedelta(minutes=15)
