@@ -71,7 +71,16 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .app .co-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .app .co-search { display: flex; gap: 8px; flex: 1 1 280px; max-width: 460px; margin: 0; }
 .app .co-search input { flex: 1; min-width: 0; }
-.app .co-filters { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; order: 3; }
+.app .co-filter-panel { flex: 1 1 100%; order: 3; min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.app .co-filter-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.app .co-filter-panel .sub { margin: 4px 0 16px; font-size: .85rem; }
+.app .co-filters { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+.app .co-filters legend { padding: 0 0 8px; font-size: .85rem; font-weight: 600; }
+.app .co-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 720px) {
+  .app .co-filters { flex-wrap: wrap; }
+  .app .co-chip { flex: none; min-height: 44px; }
+}
 .app .co-chip { font: 600 .88rem var(--f); padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
 .app .co-chip b { margin-left: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .app .co-chip.warn b { color: var(--accent); }

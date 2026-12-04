@@ -68,6 +68,82 @@ class AdminIntegrationTests(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
 
+    def test_company_filters_run_before_pagination_and_preserve_totals(self):
+        self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active) VALUES(?,'lever',?,?)",
+                              [('PageCo %03d' % i, 'pageco-%d' % i, int(i < 40)) for i in range(47)])
+        self.conn.commit()
+        first = self.client.get('/admin/area/companies?q=PageCo')
+        self.assertIn(b'Showing 30 of 47 companies', first.data)
+        inactive = self.client.get('/admin/area/companies?q=PageCo&status=inactive')
+        self.assertEqual(inactive.status_code, 200)
+        self.assertEqual(inactive.data.count(b'class="co-row"'), 7)
+        self.assertIn(b'Showing 7 of 7 companies', inactive.data)
+        self.assertIn(b'PageCo 046', inactive.data)
+        self.assertNotIn(b'PageCo 000', inactive.data)
+        combined = self.client.get('/admin/area/companies?q=PageCo&status=inactive&health=attention')
+        self.assertEqual(combined.data.count(b'class="co-row"'), 0)
+        active = self.client.get('/admin/area/companies?q=PageCo&status=active&source=direct&health=warn&sort=name')
+        self.assertIn(b'Showing 30 of 40 companies', active.data)
+        self.assertIn(b'status=active', active.data)
+        second = self.client.get('/admin/area/companies?q=PageCo&status=active&source=direct&health=warn&sort=name&p=2')
+        self.assertEqual(second.data.count(b'class="co-row"'), 10)
+        self.assertIn(b'PageCo 039', second.data)
+        self.assertNotIn(b'PageCo 000', second.data)
+        clamped = self.client.get('/admin/area/companies?q=PageCo&status=inactive&p=999')
+        self.assertEqual(clamped.data.count(b'class="co-row"'), 7)
+        for field in ('status', 'health', 'source', 'sort'):
+            self.assertEqual(self.client.get('/admin/area/companies?' + field + '=invalid').status_code, 400)
+
+        reset = self.client.get('/admin/area/companies?q=PageCo&status=inactive&reset=1&p=2')
+        self.assertIn(b'Showing 30 of 47 companies', reset.data)
+        last_id = self.conn.execute("SELECT id FROM companies WHERE name='PageCo 046'").fetchone()[0]
+        self.conn.execute('INSERT INTO company_subscriptions VALUES(1,?,?)', (last_id, NOW.isoformat()))
+        self.conn.execute('UPDATE jobs SET company_id=?', (last_id,))
+        self.conn.commit()
+        for order in ('jobs', 'subscribers'):
+            response = self.client.get('/admin/area/companies?q=PageCo&sort=' + order)
+            self.assertLess(response.data.index(b'PageCo 046'), response.data.index(b'PageCo 000'))
+
+    def test_catalog_filters_use_daily_source_proof_and_preserve_failure_visibility(self):
+        board=self.conn.execute("INSERT INTO ats_board_catalog(platform,company_name,url,source_sha256,imported_at) VALUES('ashby','Daily Catalog','https://jobs.ashbyhq.com/daily-catalog',?,?)",('a'*64,NOW.isoformat())).lastrowid
+        company=self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,catalog_board_id) VALUES('Daily Catalog','ashby','https://jobs.ashbyhq.com/daily-catalog',?)",(board,)).lastrowid
+        self.conn.execute('UPDATE ats_board_catalog SET company_id=? WHERE id=?',(company,board))
+        stamp=(NOW-timedelta(hours=24)).isoformat()
+        self.conn.execute("INSERT INTO ats_board_ingestion(board_id,state,fetched_at,updated_at,last_success_at) VALUES(?,'verified',?,?,?)",(board,stamp,stamp,stamp))
+        self.conn.commit()
+        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=ok')
+        self.assertIn(b'Showing 1 of 1 companies',page.data)
+        self.conn.execute("UPDATE ats_board_ingestion SET state='failed',error_code='network_error' WHERE board_id=?",(board,))
+        self.conn.commit()
+        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=bad')
+        self.assertIn(b'Showing 1 of 1 companies',page.data)
+        self.conn.execute("UPDATE ats_board_ingestion SET state='verified',error_code='',fetched_at=? WHERE board_id=?",((NOW-timedelta(hours=49)).isoformat(),board))
+        self.conn.commit()
+        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=bad')
+        self.assertIn(b'Showing 1 of 1 companies',page.data)
+
+    def test_company_health_filters_cover_the_full_catalog(self):
+        for index in range(50):
+            company_id = self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only,career_source) VALUES(?,'lever',?,?,?,?)",
+                ('HealthCo %03d' % index, 'healthco-%d' % index, int(index != 47), int(index == 46),
+                 'icici' if index == 48 else None)).lastrowid
+            if index in (45, 46, 47):
+                continue
+            state = 'failed' if index in (40, 49) else 'running' if index in (42, 43) else 'idle' if index == 44 else 'success'
+            updated = NOW - timedelta(hours=2) if index == 41 else NOW - timedelta(minutes=16) if index == 43 else NOW
+            error = 'source_error' if index == 40 else 'coverage_incomplete' if index == 49 else ''
+            self.conn.execute('INSERT INTO worker_health(worker,company_id,state,updated_at,error_code) VALUES(\'fetch\',?,?,?,?)',
+                              (company_id, state, updated.isoformat(), error))
+        self.conn.commit()
+        for health, count in (('bad', 4), ('warn', 2), ('run', 1), ('ok', 41), ('off', 2), ('attention', 6)):
+            response = self.client.get('/admin/area/companies?q=HealthCo&health=' + health)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data.count(b'class="co-row"'), min(30, count))
+            self.assertIn(('Showing %d of %d companies' % (min(30, count), count)).encode(), response.data)
+        response = self.client.get('/admin/area/companies?q=HealthCo&status=inactive&health=off&source=direct')
+        self.assertEqual(response.data.count(b'class="co-row"'), 1)
+        self.assertIn(b'HealthCo 047', response.data)
+
     def test_company_counts_cover_all_search_results_on_every_page(self):
         self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only) VALUES(?,'lever',?,?,?)",
                               [('CountCo %03d' % i, 'countco-%d' % i, int(i % 2 == 0), int(i % 3 == 0))

@@ -44,20 +44,35 @@
 </section>
 
 {# 2. One control row: find, filter (with counts), sort, add #}
-<section class="co-controls" id="co-controls" data-total="{{ ns.total }}" data-paged="{{ 1 if (admin_number>1 or admin_more) else 0 }}">
-  <form method="get" class="co-search" role="search"><input name="q" type="search" maxlength="200" value="{{ admin_query }}" placeholder="Search companies" aria-label="Search companies"><button class="btn">Search</button></form>
+<form method="get" class="co-controls" id="co-controls" data-total="{{ ns.total }}" data-paged="{{ 1 if (admin_number>1 or admin_more) else 0 }}">
+  <div class="co-search" role="search"><input name="q" type="search" maxlength="200" value="{{ admin_query }}" placeholder="Search companies" aria-label="Search companies"><button class="btn">Search</button></div>
+  {% for key,value in company_filters.items() if key != 'sort' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
   <button class="btn" type="button" data-open-dialog="company-new">+ Add company</button>
-  <div class="co-filters" role="group" aria-label="Filter companies">
-    <button type="button" class="co-chip" data-filter="all" aria-pressed="true">All <b>{{ ns.total }}</b></button>
-    <button type="button" class="co-chip warn" data-filter="attention" aria-pressed="false">Needs attention <b>{{ ns.attention }}</b></button>
-    <button type="button" class="co-chip" data-filter="active" aria-pressed="false">Active <b>{{ ns.active }}</b></button>
-    <button type="button" class="co-chip" data-filter="inactive" aria-pressed="false">Inactive <b>{{ ns.inactive }}</b></button>
-    <button type="button" class="co-chip" data-filter="discovery" aria-pressed="false">Discovery only <b>{{ ns.discovery }}</b></button>
+  <div class="co-filter-panel">
+    <div class="co-filter-heading"><b>Filter companies</b><button type="submit" name="reset" value="1" class="btn ghost sbtn" id="co-reset">Reset filters</button></div>
+    <p class="sub">Combine filters across all companies. Counts cover all search results.</p>
+    <fieldset class="co-filters" data-group="status"><legend>Status</legend>
+      <button type="submit" name="status" value="all" class="co-chip" data-filter="all" aria-pressed="{{ 'true' if company_filters.status == 'all' else 'false' }}">All <b>{{ ns.total }}</b></button>
+      <button type="submit" name="status" value="active" class="co-chip" data-filter="active" aria-pressed="{{ 'true' if company_filters.status == 'active' else 'false' }}">Active <b>{{ ns.active }}</b></button>
+      <button type="submit" name="status" value="inactive" class="co-chip" data-filter="inactive" aria-pressed="{{ 'true' if company_filters.status == 'inactive' else 'false' }}">Inactive <b>{{ ns.inactive }}</b></button>
+    </fieldset>
+    <fieldset class="co-filters" data-group="health"><legend>Health status</legend>
+      <button type="submit" name="health" value="all" class="co-chip" data-filter="all" aria-pressed="{{ 'true' if company_filters.health == 'all' else 'false' }}">Any health</button>
+      <button type="submit" name="health" value="attention" class="co-chip warn" data-filter="attention" aria-pressed="{{ 'true' if company_filters.health == 'attention' else 'false' }}">Needs attention <b>{{ ns.attention }}</b></button>
+      {% for value,label in [('bad','Failed / stale'),('warn','Unverified / not reported'),('run','Running'),('ok','Healthy'),('off','Not fetching / discovery')] %}
+      <button type="submit" name="health" value="{{ value }}" class="co-chip" data-filter="{{ value }}" aria-pressed="{{ 'true' if company_filters.health == value else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </fieldset>
+    <fieldset class="co-filters" data-group="source"><legend>Source mode</legend>
+      <button type="submit" name="source" value="all" class="co-chip" data-filter="all" aria-pressed="{{ 'true' if company_filters.source == 'all' else 'false' }}">All sources</button>
+      <button type="submit" name="source" value="direct" class="co-chip" data-filter="direct" aria-pressed="{{ 'true' if company_filters.source == 'direct' else 'false' }}">Direct feed</button>
+      <button type="submit" name="source" value="discovery" class="co-chip" data-filter="discovery" aria-pressed="{{ 'true' if company_filters.source == 'discovery' else 'false' }}">Discovery only <b>{{ ns.discovery }}</b></button>
+    </fieldset>
   </div>
-  <label class="co-sort">Sort by <select id="co-sort" aria-label="Sort companies">
-    <option value="attention">Needs attention first</option><option value="name">Name (A–Z)</option><option value="subscribers">Most subscribers</option><option value="jobs">Most active jobs</option></select></label>
-  <p class="sub" id="co-status" role="status" aria-live="polite"></p>
-</section>
+  <label class="co-sort">Sort by <select id="co-sort" name="sort" aria-label="Sort companies">
+    <option value="attention" {% if company_filters.sort == 'attention' %}selected{% endif %}>Needs attention first</option><option value="name" {% if company_filters.sort == 'name' %}selected{% endif %}>Name (A–Z)</option><option value="subscribers" {% if company_filters.sort == 'subscribers' %}selected{% endif %}>Most subscribers</option><option value="jobs" {% if company_filters.sort == 'jobs' %}selected{% endif %}>Most active jobs</option></select></label>
+  <p class="sub" id="co-status" role="status" aria-live="polite">{% if admin_companies %}Showing {{ admin_companies|length }} of {{ company_filtered_total }} companies{% if company_filtered_total != ns.total %} matching filters ({{ ns.total }} in search results){% endif %}.{% else %}No companies match these filters. Try another combination or reset filters. {{ ns.total }} companies in search results.{% endif %}</p>
+</form>
 
 {# 3. The list: one row per company, five scannable columns, everything else lives behind Manage #}
 <div class="tw co-wrap"><table class="tbl co-tbl" id="co-table">
@@ -65,14 +80,8 @@
   <tbody>
   {% for c in admin_companies %}
     {% set h = worker_health.get(('fetch', c.id)) %}
-    {% set st = (h.display_state|string|lower) if h else '' %}
-    {% if not c.active %}{% set health = 'off' %}
-    {% elif c.discovery_only %}{% set health = 'off' %}
-    {% elif h and (h.error_code or 'fail' in st or 'error' in st or 'stale' in st) %}{% set health = 'bad' %}
-    {% elif c.unavailable or not h %}{% set health = 'warn' %}
-    {% elif 'run' in st %}{% set health = 'run' %}
-    {% else %}{% set health = 'ok' %}{% endif %}
-    <tr class="co-row" data-name="{{ c.name|lower }}" data-active="{{ 1 if c.active else 0 }}" data-discovery="{{ 1 if c.discovery_only else 0 }}" data-attention="{{ 1 if health in ('bad','warn') else 0 }}" data-rank="{{ {'bad':0,'warn':1,'run':2,'ok':3,'off':4}[health] }}" data-subscribers="{{ c.subscribers or 0 }}" data-jobs="{{ c.openings or 0 }}">
+    {% set health = c.health %}
+    <tr class="co-row" data-name="{{ c.name|lower }}" data-active="{{ 1 if c.active else 0 }}" data-discovery="{{ 1 if c.discovery_only else 0 }}" data-health="{{ health }}" data-attention="{{ 1 if health in ('bad','warn') else 0 }}" data-rank="{{ {'bad':0,'warn':1,'run':2,'ok':3,'off':4}[health] }}" data-subscribers="{{ c.subscribers or 0 }}" data-jobs="{{ c.openings or 0 }}">
       <td data-label="Company"><b class="co-name">{{ c.name }}</b><small class="co-src">{{ c.career_source or c.ats_type|title }}</small>{% if c.discovery_only %}<span class="badge">Discovery only</span>{% endif %}</td>
       <td data-label="Status"><span class="pill2 {{ 'on' if c.active else 'off' }}">{{ 'Active' if c.active else 'Inactive' }}</span></td>
       <td data-label="Fetch health">
