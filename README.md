@@ -1872,3 +1872,28 @@ versions must match the deployed server. A mismatch leaves jobs queued, reports
 failed scoring health and preserves independent fetching; the existing reconnect
 interval checks for a corrected deployment. Deploy the matching server release
 before restarting a changed worker. Result validation remains strict.
+
+### Durable catalog verification
+
+Migration `070_catalog_ingestion.sql` preserves existing company identities and
+extends ATS storage to all eight imported platforms. Migration
+`071_apollo_official_ashby.sql` moves Apollo.io to its current official Ashby board
+while retaining subscriptions and posting history.
+
+The queued worker runs independent legacy-fetch, catalog and scoring loops. Both
+source loops share four download slots; hosted writes remain serial. Catalog work
+is paginated and journaled in `data/catalog_recovery.db`. A restart resumes exact
+pending transfers and reconciles uncertain acknowledgements before uploading again.
+Complete listing inventories are checked before missing postings can be retired;
+source failures never mean an empty successful board. Root-only Workday URLs need
+an officially confirmed site before activation.
+
+Catalog boards target a daily refresh, becoming stale after 48 hours. Existing
+feeds retain a 30-minute target and one-hour stale threshold. Settings searches
+the full active company catalog, preserving selected companies across result pages.
+Only jobs eligible for current verified role profiles and account filters are
+hosted. The measured hosting quota requires a 16 MiB aggregate catalog posting-JSON
+budget; HTTP 507 retains pending local payloads and reports unresolved capacity.
+The admin board catalog distinguishes imported CSV observations, pending sources,
+verified listing/eligible/saved counts and failures. Registration alone is not
+proof of successful fetching or scoring.

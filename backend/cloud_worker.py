@@ -174,7 +174,7 @@ def register_routes(application, connection, database):
     @routes.get("/companies")
     def companies():
         rows = connection().execute("""SELECT id,name,ats_type,board_slug,career_source FROM companies
-            WHERE active=1 AND discovery_only=0 ORDER BY id LIMIT ?""", (MAX_COMPANIES + 1,)).fetchall()
+            WHERE active=1 AND discovery_only=0 AND catalog_board_id IS NULL ORDER BY id LIMIT ?""", (MAX_COMPANIES + 1,)).fetchall()
         if len(rows) > MAX_COMPANIES:
             raise ValueError("Too many companies for one daily cycle")
         return {"companies": [dict(row, fingerprint=fingerprint(dict(row))) for row in rows]}
@@ -397,6 +397,8 @@ def register_routes(application, connection, database):
             if mode == 'snapshot' and len(seen) != len(jobs):
                 raise ValueError('Duplicate snapshot jobs')
             jobs = deduplicate(jobs, mode)
+            from backend.catalog_ingestion import guard_storage
+            guard_storage(conn, company_id, jobs)
             pipeline.upsert_jobs(conn, company_id, jobs, additive=additive, commit=False)
             token = transfer['token'] if transfer else uuid.uuid4().hex
             conn.execute('''INSERT INTO feed_transfer_receipts(company_id,token,digest,saved,saved_at)
@@ -946,4 +948,6 @@ def register_routes(application, connection, database):
 
     from backend import web_discovery
     web_discovery.register_routes(routes, connection, database)
+    from backend import catalog_ingestion
+    catalog_ingestion.register_routes(routes, connection, database)
     application.register_blueprint(routes)

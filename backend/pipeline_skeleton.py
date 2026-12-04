@@ -18,6 +18,7 @@ import json
 import os
 import smtplib
 import ssl
+import time
 from email.message import EmailMessage
 import re
 import requests
@@ -199,6 +200,12 @@ def fetch_jobs_for_company(company_row):
     Raises requests.HTTPError on a bad response (caller should catch and skip/log).
     """
     from backend.career_sources import SOURCES, fetch
+    if 'catalog_board_id' in company_row.keys() and company_row['catalog_board_id'] is not None:
+        if company_row['career_source'] is not None:
+            raise ValueError('Catalog boards cannot use a different registered source')
+        from backend import catalog_sources
+        return catalog_sources.fetch(dict(platform=company_row['ats_type'],url=company_row['board_slug']),
+                                     time.monotonic()+300)
     if "career_source" in company_row.keys() and company_row["career_source"]:
         return fetch(company_row["career_source"])
     if company_row['board_slug'] in {'career-site-' + key for key in SOURCES}:

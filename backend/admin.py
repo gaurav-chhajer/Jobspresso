@@ -195,14 +195,25 @@ def register_routes(app, connection, context, now, database, uploads):
             data['stale'] = conn.execute('SELECT COUNT(*) FROM scores WHERE is_stale=1').fetchone()[0]
         elif page == 'boards':
             data['board_catalog_total'] = conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0]
+            data['catalog_states'] = conn.execute('''SELECT coalesce(i.state,'Pending'),count(*)
+                FROM ats_board_catalog b LEFT JOIN ats_board_ingestion i ON i.board_id=b.id
+                GROUP BY coalesce(i.state,'Pending') ORDER BY 1''').fetchall()
             pattern = store.like_pattern(query)
             section('Registered ATS boards', ('Company', 'Platform', 'Board URL', 'CSV live status',
-                                              'CSV job count', 'Existing company ID'),
-                    '''SELECT company_name,platform,url,
+                                              'CSV job count', 'Existing company ID', 'Fetch state',
+                                              'Listed', 'Eligible', 'Saved', 'Error'),
+                    '''SELECT b.company_name,b.platform,b.url,
                        CASE reported_live WHEN 1 THEN 'Reported live' WHEN 0 THEN 'Reported not live' ELSE 'Unknown' END,
-                       reported_job_count,company_id FROM ats_board_catalog
-                       WHERE company_name LIKE ? ESCAPE '\\' OR platform LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'
-                       ORDER BY company_name,id''', (pattern, pattern, pattern), paged=True)
+                       b.reported_job_count,b.company_id,
+                       CASE WHEN i.state IS NOT NULL THEN i.state
+                         WHEN c.active=0 OR c.discovery_only=1 THEN 'Paused'
+                         WHEN c.id IS NOT NULL AND c.catalog_board_id IS NULL THEN 'Existing worker'
+                         ELSE 'Pending' END,
+                       i.listing_count,i.eligible_count,i.saved_count,i.error_code
+                       FROM ats_board_catalog b LEFT JOIN ats_board_ingestion i ON i.board_id=b.id
+                       LEFT JOIN companies c ON c.id=b.company_id
+                       WHERE b.company_name LIKE ? ESCAPE '\\' OR b.platform LIKE ? ESCAPE '\\' OR b.url LIKE ? ESCAPE '\\'
+                       ORDER BY b.company_name,b.id''', (pattern, pattern, pattern), paged=True)
         elif page == 'companies':
             data['board_catalog_total'] = conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0]
             counts = dict(total=0, active=0, inactive=0, attention=0, discovery=0)
@@ -405,9 +416,15 @@ def register_routes(app, connection, context, now, database, uploads):
             source=request.form.get('career_source','') or None
             active=int(request.form.get('active')=='on')
             discovery=int(request.form.get('discovery_only')=='on')
-            if not 1<=len(name)<=200 or ats not in ('greenhouse','lever','ashby'):
+            conn=connection()
+            configured=conn.execute('SELECT * FROM companies WHERE id=?',(cid,)).fetchone() if cid else None
+            managed=bool(configured and configured['catalog_board_id'] is not None)
+            if not 1<=len(name)<=200 or not managed and ats not in ('greenhouse','lever','ashby'):
                 raise ValueError('Provide a company name and supported ATS type.')
-            if not re.fullmatch(r'[A-Za-z0-9_-]{1,150}',slug):
+            if managed:
+                if (ats,slug,source)!=(configured['ats_type'],configured['board_slug'],configured['career_source']):
+                    raise ValueError('Catalog board identities are read-only; existing jobs retain their source.')
+            elif not re.fullmatch(r'[A-Za-z0-9_-]{1,150}',slug):
                 raise ValueError('Use a board identifier, not a URL.')
             if source and source not in career_sources.SOURCES:
                 raise ValueError('Choose a registered source adapter.')
@@ -417,7 +434,6 @@ def register_routes(app, connection, context, now, database, uploads):
                 raise ValueError('Unavailable or unverified boards cannot be enabled.')
             if source is None and slug.startswith('career-site-'):
                 raise ValueError('Choose the registered career source for this board.')
-            conn=connection()
             with conn:
                 conn.execute('BEGIN IMMEDIATE')
                 if cid:
@@ -459,7 +475,13 @@ def register_routes(app, connection, context, now, database, uploads):
             source=company['career_source']
             if source and source in career_sources.SOURCES and career_sources.SOURCES[source][1]=='blocked':
                 raise ValueError('Known unavailable source.')
-            if source:
+            if company['catalog_board_id'] is not None:
+                from backend import catalog_sources
+                board=conn.execute('SELECT platform,url FROM ats_board_catalog WHERE id=?',(company['catalog_board_id'],)).fetchone()
+                if board is None:
+                    raise ValueError('Catalog board configuration is missing')
+                jobs=catalog_sources.fetch(dict(board),started+30)
+            elif source:
                 jobs=career_sources.fetch(source,started+30)
             else:
                 if not re.fullmatch(r'[A-Za-z0-9_-]{1,150}',company['board_slug']):

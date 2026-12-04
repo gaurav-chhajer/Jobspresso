@@ -17,6 +17,25 @@ from scripts import seed_companies as importer
 
 
 class CompanySeedTests(unittest.TestCase):
+    def test_apollo_migration_preserves_company_and_history_without_relabeling_retired_board(self):
+        with closing(sqlite3.connect(':memory:')) as conn:
+            conn.execute('PRAGMA foreign_keys=ON')
+            conn.executescript(SCHEMA)
+            apply_migrations(conn)
+            conn.execute("INSERT INTO companies(id,name,ats_type,board_slug) VALUES(991,'Apollo.io','greenhouse','apolloio')")
+            conn.execute("INSERT INTO users(id,name,email,resume_text) VALUES(1,'Example','example@test.invalid','Python')")
+            conn.execute("INSERT INTO company_subscriptions(user_id,company_id,subscribed_at) VALUES(1,991,'2026-12-03T00:00:00+00:00')")
+            conn.execute("INSERT INTO ats_board_catalog(platform,company_name,url,company_id,source_sha256,imported_at) VALUES('greenhouse','Apollo.io','https://boards.greenhouse.io/apolloio',991,?,?)",('a'*64,'2026-12-03T00:00:00+00:00'))
+            sql=(Path(__file__).parents[1]/'backend/migrations/071_apollo_official_ashby.sql').read_text()
+            conn.executescript(sql)
+            conn.executescript(sql)
+            self.assertEqual(conn.execute('SELECT name,ats_type,board_slug FROM companies WHERE id=991').fetchone(),('Apollo.io','ashby','apollo'))
+            self.assertEqual(conn.execute('SELECT company_id FROM company_subscriptions').fetchall(),[(991,)])
+            self.assertEqual(conn.execute('SELECT company_id FROM ats_board_catalog').fetchall(),[(None,)])
+            with redirect_stdout(io.StringIO()):seed_companies(conn)
+            self.assertEqual(conn.execute("SELECT id FROM companies WHERE name='Apollo.io'").fetchall(),[(991,)])
+            self.assertEqual(conn.execute('PRAGMA foreign_key_check').fetchall(),[])
+
     def test_reactivated_seeded_company_queues_completed_matching(self):
         from backend import matching_tasks
         with closing(sqlite3.connect(':memory:')) as conn:
@@ -122,8 +141,8 @@ class CompanySeedTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT id,name FROM companies WHERE board_slug='meesho'").fetchone(), original)
             self.assertEqual(conn.execute("SELECT name,ats_type,board_slug,active FROM companies WHERE board_slug='arcesiumllc'").fetchall(),
                              [('Arcesium', 'greenhouse', 'arcesiumllc', 1)])
-            self.assertEqual(conn.execute("SELECT name,ats_type,board_slug,active FROM companies WHERE board_slug='apolloio'").fetchall(),
-                             [('Apollo.io', 'greenhouse', 'apolloio', 1)])
+            self.assertEqual(conn.execute("SELECT name,ats_type,board_slug,active FROM companies WHERE board_slug='apollo'").fetchall(),
+                             [('Apollo.io', 'ashby', 'apollo', 1)])
             fetched_companies = {
                 name: (ats_type, board_slug, active)
                 for name, ats_type, board_slug, active in conn.execute(
@@ -185,7 +204,7 @@ class CompanySeedTests(unittest.TestCase):
                 self.assertEqual(saved.execute('SELECT name FROM companies').fetchall(), [('Original',)])
                 self.assertNotIn('career_source', [row[1] for row in saved.execute('PRAGMA table_info(companies)')])
                 self.assertEqual(current.execute("SELECT id,name FROM companies WHERE board_slug='original'").fetchall(), [(1, 'Original')])
-                self.assertEqual(current.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0], 69)
+                self.assertEqual(current.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0], 71)
 
     def test_source_extension_preserves_existing_source_and_constraints(self):
         import hashlib

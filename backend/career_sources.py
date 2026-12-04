@@ -1370,6 +1370,13 @@ def prepare_job(job_row, deadline=None):
     key = raw.get('career_source')
     if key is not None and not isinstance(key, str):
         raise ValueError('Stored career source is invalid')
+    if 'catalog_board_url' in raw or 'catalog_platform' in raw:
+        if key is not None:
+            raise ValueError('Catalog metadata cannot use another career source')
+        from backend import catalog_sources
+        prepared=catalog_sources.prepare_job(dict(platform=raw.get('catalog_platform'),url=raw.get('catalog_board_url')),
+            dict(result,raw_json=raw),deadline if deadline is not None else time.monotonic()+30)
+        return dict(prepared,raw_json=json.dumps(prepared['raw_json']))
     if key == 'google' and raw.get('descriptionHtml'):
         validate_google_description(raw['descriptionHtml'])
     if key is None or raw.get('descriptionHtml'):

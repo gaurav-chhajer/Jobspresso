@@ -71,10 +71,12 @@ def read_csv(path):
     return rows, hashlib.sha256(raw).hexdigest()
 
 
-def _company_keys(conn):
+def _company_keys(conn, rows=None):
     from backend.career_sources import BOARD_SLUGS, SOURCES, WORKABLE_ACCOUNTS, WORKDAY
     matches = {}
-    for identity, ats, slug, source in conn.execute('SELECT id,ats_type,board_slug,career_source FROM companies'):
+    if rows is None:
+        rows = conn.execute('SELECT id,ats_type,board_slug,career_source FROM companies')
+    for identity, ats, slug, source in rows:
         if source is None:
             key = (ats, slug)
         elif source in SOURCES:

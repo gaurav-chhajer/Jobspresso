@@ -227,6 +227,9 @@ class StartupWorkerTests(unittest.TestCase):
 
 class QueuedWorkerTests(unittest.TestCase):
     def setUp(self):
+        catalog=patch.object(watch_hosted_jobs,'_catalog_supervisor',return_value=0)
+        catalog.start()
+        self.addCleanup(catalog.stop)
         telemetry = patch.object(runner, 'report_health')
         telemetry.start()
         self.addCleanup(telemetry.stop)
@@ -268,7 +271,8 @@ class QueuedWorkerTests(unittest.TestCase):
         sessions = [MagicMock(), MagicMock()]
         shared_stop = []
 
-        def fetch(client, deadline, stop):
+        def fetch(client, deadline, stop, *, slots):
+            self.assertIsInstance(slots,threading.BoundedSemaphore)
             self.assertTrue(scoring_started.wait(2))
             count.append(1)
             client.call('snapshot', {'jobs': []})
@@ -310,7 +314,8 @@ class QueuedWorkerTests(unittest.TestCase):
         scorer = MagicMock()
         scorer_thread = []
 
-        def fetch(client, deadline, stop):
+        def fetch(client, deadline, stop, *, slots):
+            self.assertIsInstance(slots,threading.BoundedSemaphore)
             client.call('snapshot', {'jobs': [{'id': 1}]})
             snapshot_saved.set()
             self.assertTrue(score_saved.wait(2), 'Scoring waited for fetching to finish')

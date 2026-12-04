@@ -9,7 +9,7 @@ Scaler,ashby,scaler,0,https://api.ashbyhq.com/posting-api/job-board/scaler
 Newton School,greenhouse,newton,1,https://boards-api.greenhouse.io/v1/boards/newton/jobs
 Newton School,lever,newton,3,https://api.lever.co/v0/postings/newton?mode=json
 Arcesium,greenhouse,arcesiumllc,50,https://boards-api.greenhouse.io/v1/boards/arcesiumllc/jobs
-Apollo.io,greenhouse,apolloio,,https://boards-api.greenhouse.io/v1/boards/apolloio/jobs
+Apollo.io,ashby,apollo,,https://api.ashbyhq.com/posting-api/job-board/apollo
 Spotify,lever,spotify,79,https://api.lever.co/v0/postings/spotify?mode=json
 Figma,greenhouse,figma,139,https://boards-api.greenhouse.io/v1/boards/figma/jobs
 Asana,greenhouse,asana,105,https://boards-api.greenhouse.io/v1/boards/asana/jobs
