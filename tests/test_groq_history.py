@@ -21,6 +21,9 @@ class PreHistoryMigrationTests(unittest.TestCase):
         with patch('backend.migrate.Path.glob', return_value=previous):
             test_web_flows.WebFlowTests.setUp(self)
         test_web_flows.WebFlowTests.seed_user(self)
+        self.conn.execute("""INSERT INTO applications(user_id,title,company_name,status,created_at,updated_at)
+            VALUES(1,'Software Engineer 1','Alpha','saved','2026-10-01','2026-10-01')""")
+        self.conn.commit()
 
     def test_admin_dashboard_keeps_analytics_when_history_migration_is_missing(self):
         self.conn.execute('UPDATE accounts SET is_admin=1 WHERE user_id=1')
