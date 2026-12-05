@@ -420,6 +420,7 @@ class WebFlowTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 302)
                     self.assertEqual(response.headers["Location"], "/login?next=" + route)
         self.seed_user()
+        self.assertEqual(self.post('/applications', {'job_id': '1', 'status': 'saved'}).status_code, 302)
         for route in routes:
             response=self.client.get(route)
             self.assertEqual(response.status_code,200)

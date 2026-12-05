@@ -48,6 +48,47 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Jobspresso", response.data)
 
+    def test_tracker_navigation_hidden_without_applications(self):
+        self.seed()
+        for path in ('/', '/jobs', '/applications', '/analytics'):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(b'>Tracker</a>', response.data)
+
+    def test_tracker_navigation_appears_after_saving_a_role(self):
+        self.seed()
+        with self.client.session_transaction() as session:
+            session['csrf'] = 'tracker-test'
+        response = self.client.post('/applications', data={
+            'csrf_token': 'tracker-test', 'job_id': '1', 'status': 'saved'})
+        self.assertEqual(response.status_code, 302)
+        for status in ('saved', 'applied', 'interview', 'offer', 'rejected'):
+            self.conn.execute('UPDATE applications SET status=? WHERE user_id=1', (status,))
+            self.conn.commit()
+            with self.subTest(status=status):
+                for path in ('/', '/jobs', '/applications', '/analytics'):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertIn(b'>Tracker</a>', response.data)
+
+    def test_tracker_navigation_ignores_other_users_applications(self):
+        self.seed()
+        self.conn.execute("INSERT INTO users(id,name,email,resume_text) VALUES(2,'Other','two@example.test','Resume')")
+        self.conn.execute("""INSERT INTO applications(user_id,title,company_name,status,created_at,updated_at)
+            VALUES(2,'Engineer','Example','saved','2026-10-01','2026-10-01')""")
+        self.conn.commit()
+        response = self.client.get('/')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'>Tracker</a>', response.data)
+
+    def test_tracker_navigation_hidden_when_signed_out(self):
+        for path in ('/', '/login', '/register'):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(b'>Tracker</a>', response.data)
+
     def test_saved_matches_are_rendered_safely_without_writes(self):
         self.seed()
         before = self.database.read_bytes()

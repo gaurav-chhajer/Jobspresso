@@ -831,6 +831,9 @@ def create_app(database_path=None, upload_dir=None):
     def account_navigation():
         user = getattr(g, 'user', None)
         return dict(is_account_admin=bool(getattr(g,"account",None) and g.account["is_admin"]),
+                    has_tracker_items=bool(user and connection().execute(
+                        "SELECT EXISTS(SELECT 1 FROM applications WHERE user_id=?)",
+                        (user['id'],)).fetchone()[0]),
                     hosted=hosted,
                     cloud_schedule=bool(cloud_worker.worker_key()),
                     matching_status=matching_tasks.status(connection(), user['id']) if user else None)
