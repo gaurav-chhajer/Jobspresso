@@ -31,6 +31,15 @@
 @media(max-width:760px){.landing-steps{grid-template-columns:1fr}.landing-hero{margin-top:12px}}
 
 /* ---------- Applications ---------- */
+/* Keep stale match actions out of reach until the selected role arrives. */
+.app #job-detail[aria-busy="true"] { position: relative; min-height: 240px; overflow: hidden; cursor: progress; }
+.app .jobs-discovery.jl > #job-detail[aria-busy="true"] { display: block; }
+.app .detail-card#job-detail[aria-busy="true"] > * { display: none; }
+.app #job-detail[aria-busy="true"]::after { content: "Loading selected match\2026"; position: absolute; inset: 0; display: grid; place-content: center; padding-top: 48px; opacity: 1; color: var(--jp-ink); font-weight: 600; text-align: center; background: var(--jp-card); }
+.app #job-detail[aria-busy="true"]::before { content: ""; position: absolute; z-index: 1; top: 70px; left: calc(50% - 14px); width: 28px; height: 28px; border: 3px solid var(--jp-line); border-top-color: var(--jp-accent); border-radius: 50%; animation: match-loading 1s linear infinite; }
+@keyframes match-loading { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .app #job-detail[aria-busy="true"]::before { animation: none; } }
+
 .pipeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:0;padding:0;list-style:none}
 .app .main .pipeline a{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border:1px solid var(--line);border-top:4px solid var(--st,var(--acc));border-radius:14px;background:rgba(255,255,255,.88);color:var(--ink);text-decoration:none;transition:box-shadow .2s,transform .2s}
 .app .main .pipeline a:hover{transform:translateY(-2px);box-shadow:0 10px 22px rgba(50,29,23,.1)}

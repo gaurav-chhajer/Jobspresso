@@ -13,6 +13,8 @@ def main():
     output = Path(__file__).parent / 'artifacts' / 'jobs-list-browser'
     output.mkdir(parents=True, exist_ok=True)
     fail_detail = False
+    hold_detail = False
+    held_routes = []
     try:
         fixture.seed_user()
         fixture.conn.execute("UPDATE jobs SET first_seen_at='2026-10-02T00:00:00+00:00' WHERE id=2")
@@ -20,6 +22,9 @@ def main():
 
         def serve(route):
             url = urlsplit(route.request.url)
+            if hold_detail and 'job=' in url.query:
+                held_routes.append(route)
+                return
             if url.hostname != 'jobs.test' or fail_detail and 'job=' in url.query:
                 route.abort()
                 return
@@ -59,13 +64,31 @@ def main():
                     page.locator('#job-detail[data-job-id="2"]').wait_for()
                     page.keyboard.press('j')
                     page.locator('#job-detail[data-job-id="1"]').wait_for()
+                    hold_detail = True
+                    page.locator('[data-job-link]').first.click()
+                    page.locator('#job-detail[aria-busy="true"]').wait_for()
+                    assert page.locator('#job-detail').evaluate('(panel) => panel.inert')
+                    assert 'Loading selected match' in page.locator('#job-detail').evaluate('(panel) => getComputedStyle(panel, "::after").content')
+                    assert page.locator('#job-detail').evaluate('(panel) => getComputedStyle(panel, "::after").opacity === "1"')
+                    assert not page.locator('#job-detail .jd-head').is_visible()
+                    assert not page.locator('#page-loader').is_visible()
+                    page.screenshot(path=str(output / f'loading-{width}.png'), full_page=True)
+                    hold_detail = False
+                    while held_routes:
+                        serve(held_routes.pop(0))
+                    page.locator('#job-detail[data-job-id="2"]').wait_for()
+                    assert not page.locator('#job-detail').evaluate('(panel) => panel.inert')
+                    page.keyboard.press('j')
+                    page.locator('#job-detail[data-job-id="1"]').wait_for()
                     fail_detail = True
                     page.locator('[data-job-link]').first.click()
                     page.get_by_text('Could not load the selected match.', exact=False).wait_for()
                     assert page.locator('#job-detail').get_attribute('data-job-id') == '1'
+                    assert page.locator('#job-detail').get_attribute('aria-busy') is None
+                    assert not page.locator('#job-detail').evaluate('(panel) => panel.inert')
                     fail_detail = False
                     for view in ('jobs', 'company'):
-                        page.goto('http://jobs.test/jobs?min_score=0&view=' + view)
+                        page.goto('http://jobs.test/jobs?min_score=0&view=' + view + ('&job=2' if view == 'company' else ''))
                         page.locator('#boot').wait_for(state='hidden')
                         for theme in ('light', 'dark'):
                             page.evaluate('(theme) => document.documentElement.dataset.theme = theme', theme)
@@ -77,11 +100,28 @@ def main():
                                 choice.click()
                             link = page.locator('.company-role:visible').get_by_role('link', name='View match', exact=True).first
                             assert 'view=company' in link.get_attribute('href')
+                            hold_detail = True
                             link.click()
+                            page.locator('#job-detail[aria-busy="true"]').wait_for()
+                            assert page.locator('#job-detail').evaluate('(panel) => panel.inert')
+                            hold_detail = False
+                            while held_routes:
+                                serve(held_routes.pop(0))
                             page.locator('#job-detail[data-job-id="1"]').wait_for()
                 assert not errors, errors
                 page.goto('http://jobs.test/jobs?min_score=0')
+                loader_states = []
+                page.expose_function('recordLoader', lambda state: loader_states.append(state))
+                page.evaluate('''() => document.addEventListener('submit', () => queueMicrotask(() => {
+                    const loader = document.getElementById('page-loader');
+                    window.recordLoader({active: loader.classList.contains('is-active'), text: loader.textContent});
+                }), {once: true})''')
                 page.locator('.jr-save button').first.click()
+                page.wait_for_url('**/applications')
+                assert loader_states and loader_states[0]['active'], loader_states
+                assert 'Saving application...' in loader_states[0]['text'], loader_states
+                assert not page.locator('#page-loader').is_visible()
+                assert not errors, errors
                 assert fixture.conn.execute('SELECT count(*) FROM applications WHERE user_id=1').fetchone()[0] == 1
                 context.close()
                 plain = browser.new_context(java_script_enabled=False)

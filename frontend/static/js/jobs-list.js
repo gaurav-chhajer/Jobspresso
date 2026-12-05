@@ -110,7 +110,10 @@
     pending = controller;
     const timeout = window.setTimeout(() => controller.abort(), 8000);
     panel.setAttribute('aria-busy', 'true');
-    if (status && !quiet) status.textContent = 'Loading selected match...';
+    panel.inert = true;
+    panel.scrollTop = 0;
+    if (!quiet && stacked.matches) panel.scrollIntoView({block: 'start'});
+    if (status) status.textContent = 'Loading selected match...';
     try {
       const response = await fetch(url.href, {signal: controller.signal, cache: 'no-store', redirect: 'error'});
       if (!response.ok) throw new Error('match_unavailable');
@@ -137,6 +140,7 @@
       window.clearTimeout(timeout);
       if (request === sequence) {
         panel.removeAttribute('aria-busy');
+        panel.inert = false;
         pending = null;
       }
     }
@@ -150,6 +154,13 @@
     select(new URL(link.href, window.location.href), true, false);
   });
   window.addEventListener('popstate', () => window.location.reload());
+  window.addEventListener('pagehide', () => {
+    sequence += 1;
+    if (pending) pending.abort();
+    pending = null;
+    panel.removeAttribute('aria-busy');
+    panel.inert = false;
+  });
 
   // On wide screens show the best match straight away so the side panel is never empty.
   // J / K and the Next role button step through the visible roles.
