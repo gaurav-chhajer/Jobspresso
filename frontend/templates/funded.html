@@ -1,15 +1,111 @@
 {% extends 'base.html' %}
+{% from 'macros.html' import co_logo, short_date, score_ring %}
 {% block title %}Recently funded · Jobspresso{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/funded.css') }}">
+<script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/funded.js') }}"></script>
+{% endblock %}
 {% block content %}
-<div class="top2"><div><h1>Recently funded</h1><p class="sub">Companies in recent funding news. Boards that could be verified are fetched and scored like any other company; the rest are leads to check by hand.</p></div><div class="actions"><a class="btn" href="{{ url_for('settings_page') }}#companies">Choose companies</a></div></div>
-<section class="card" aria-label="Recently funded companies">
+{% set ns = namespace(total=0, hiring=0, roles=0, strong=0, lead=0) %}
 {% for item in funded %}
-<article class="funded-row" style="padding:12px 0;border-top:0.5px solid var(--border,#ddd)">
-<div><strong>{{ item.name }}</strong> <span class="sub">{{ item.published_at[:10] }}</span></div>
-<p class="sub"><a href="{{ item.news_url }}" rel="noopener noreferrer" target="_blank">{{ item.headline }}</a></p>
-{% if item.company_id %}<p class="sub">{{ item.open_jobs }} open {{ 'role' if item.open_jobs == 1 else 'roles' }}{% if item.best_score is not none %} · best match {{ item.best_score }}%{% endif %}{% if not item.open_jobs %} · waiting for the next fetch{% endif %}</p>
-{% else %}<p class="sub">No verified job board yet. Check the company's careers page.</p>{% endif %}
-</article>
-{% else %}<p class="sub">Nothing yet. Run <code>python -m scripts.run_funding_discovery --run</code> to collect recent funding news.</p>{% endfor %}
+{% set ns.total = ns.total + 1 %}
+{% if item.company_id and item.open_jobs %}{% set ns.hiring = ns.hiring + 1 %}{% set ns.roles = ns.roles + item.open_jobs %}{% endif %}
+{% if item.company_id and item.open_jobs and item.best_score is not none and item.best_score >= 70 %}{% set ns.strong = ns.strong + 1 %}{% endif %}
+{% if not item.company_id %}{% set ns.lead = ns.lead + 1 %}{% endif %}
+{% endfor %}
+
+<div class="top2">
+<div>
+<h1>Recently funded</h1>
+<p class="sub">Companies that just raised money often have budget to hire. Use this list to decide who to contact first.</p>
+</div>
+</div>
+
+{% if ns.total %}
+<section class="fd-stats" aria-label="Summary">
+<div class="fd-stat"><span class="fd-stat-v">{{ ns.total }}</span><span class="fd-stat-l">Recently funded</span></div>
+<div class="fd-stat is-key"><span class="fd-stat-v">{{ ns.hiring }}</span><span class="fd-stat-l">Hiring right now</span><span class="fd-stat-n">{{ ns.roles }} open {{ 'role' if ns.roles == 1 else 'roles' }} in total</span></div>
+<div class="fd-stat"><span class="fd-stat-v">{{ ns.strong }}</span><span class="fd-stat-l">Strong resume match</span><span class="fd-stat-n">Best role scores 70% or higher</span></div>
+<div class="fd-stat"><span class="fd-stat-v">{{ ns.lead }}</span><span class="fd-stat-l">Need a manual check</span><span class="fd-stat-n">No job board found yet</span></div>
 </section>
+
+
+
+<div class="fd-controls" data-fd-controls hidden>
+<div class="chips" role="group" aria-label="Filter companies">
+<button class="chip" type="button" data-filter="all" aria-pressed="true">All <b>{{ ns.total }}</b></button>
+<button class="chip" type="button" data-filter="hiring" aria-pressed="false">Hiring now <b>{{ ns.hiring }}</b></button>
+<button class="chip" type="button" data-filter="strong" aria-pressed="false">Strong match <b>{{ ns.strong }}</b></button>
+<button class="chip" type="button" data-filter="lead" aria-pressed="false">Check by hand <b>{{ ns.lead }}</b></button>
+</div>
+<label class="fd-sort">Sort by
+<select data-sort>
+<option value="priority">Best to contact first</option>
+<option value="newest" selected>Newest funding news</option>
+<option value="roles">Most open roles</option>
+<option value="score">Highest match</option>
+</select>
+</label>
+</div>
+<p class="sub fd-count" data-count aria-live="polite" hidden></p>
+{% endif %}
+
+<section class="fd-list" aria-label="Recently funded companies" data-fd-list>
+{% for item in funded %}
+{% set jobs = item.open_jobs or 0 %}
+{% set score = item.best_score %}
+{% set is_strong = item.company_id and jobs and score is not none and score >= 70 %}
+{% set state = 'top' if is_strong else ('hiring' if (item.company_id and jobs) else ('waiting' if item.company_id else 'lead')) %}
+{% set label = {'top': 'Reach out first', 'hiring': 'Hiring', 'waiting': 'No open roles yet', 'lead': 'Check by hand'}[state] %}
+<article class="fd-card is-{{ state }}" data-state="{{ state }}" data-jobs="{{ jobs }}" data-score="{{ score if score is not none else -1 }}" data-date="{{ item.published_at or '' }}">
+<div class="fd-top">
+<span class="fd-pill is-{{ state }}">{{ label }}</span>
+<p class="fd-when">Funding news <time datetime="{{ item.published_at or '' }}">{{ short_date(item.published_at) }}</time><span class="fd-rel" data-rel></span></p>
+</div>
+<div class="fd-head">
+{{ co_logo(item.name) }}
+<h2 class="fd-name">{{ item.name }}</h2>
+</div>
+
+{% if item.news_url %}
+<a class="fd-news" href="{{ item.news_url }}" rel="noopener noreferrer" target="_blank">
+<span class="fd-news-l">What happened</span>
+<span class="fd-news-t">{{ item.headline }}</span>
+<span class="fd-news-s">Read the article<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17 17 7M8 7h9v9"></path></svg><span class="visually-hidden"> (opens in a new tab)</span></span>
+</a>
+{% else %}
+<p class="fd-news is-plain"><span class="fd-news-l">What happened</span><span class="fd-news-t">{{ item.headline }}</span></p>
+{% endif %}
+
+<div class="fd-panel">
+{% if state in ('top', 'hiring') %}
+{% if score is not none %}{{ score_ring(score, small=true, what='Best resume match at ' ~ item.name ~ ':') }}{% endif %}
+<div>
+<p class="fd-big">{{ jobs }} open {{ 'role' if jobs == 1 else 'roles' }}</p>
+<p class="fd-note">{% if score is not none %}Your best match is {{ score }}%{% else %}Not scored against your resume yet{% endif %}</p>
+</div>
+{% elif state == 'waiting' %}
+<div>
+<p class="fd-big">No open roles yet</p>
+<p class="fd-note">Job board verified. It will be checked again on the next fetch.</p>
+</div>
+{% else %}
+<div>
+<p class="fd-big">No job board found</p>
+<p class="fd-note">Check the company&#8217;s careers page yourself.</p>
+</div>
+{% endif %}
+</div>
+
+<div class="fd-actions">
+{% if jobs %}<a class="btn p" href="{{ url_for('jobs', company=item.company_id) }}">View {{ jobs }} {{ 'role' if jobs == 1 else 'roles' }}</a>{% endif %}
+{% if not item.company_id %}<a class="btn p" href="https://www.google.com/search?q={{ (item.name ~ ' careers')|urlencode }}" rel="noopener noreferrer" target="_blank">Search careers page<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17 17 7M8 7h9v9"></path></svg></a>{% endif %}
+<a class="btn ghost" href="https://www.linkedin.com/search/results/people/?keywords={{ (item.name ~ ' recruiter')|urlencode }}" rel="noopener noreferrer" target="_blank">Find recruiters<span class="visually-hidden"> at {{ item.name }}</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17 17 7M8 7h9v9"></path></svg></a>
+</div>
+</article>
+{% else %}
+<div class="fd-empty-state"><h2>No funding news yet</h2><p class="sub">Run <code>python -m scripts.run_funding_discovery --run</code> to collect recent funding news.</p></div>
+{% endfor %}
+</section>
+<p class="fd-empty" data-empty hidden>No companies match this filter. <button class="btn ghost" type="button" data-reset>Show all companies</button></p>
 {% endblock %}

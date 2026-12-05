@@ -286,7 +286,8 @@ class FundedPageTests(unittest.TestCase):
         self.conn.commit()
         response = self.client.get('/funded')
         self.assertEqual(response.status_code, 200)
-        for text in (b'Acme Pay', b'1 open role', b'best match 81%', b'No verified job board yet'):
+        for text in (b'Acme Pay', b'1 open role', b'Your best match is 81%', b'No job board found',
+                     b'data-filter="strong"', b'css/funded.css', b'js/funded.js'):
             self.assertIn(text, response.data)
         self.assertNotIn(b'<script>alert(1)</script>', response.data)
 

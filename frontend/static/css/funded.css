@@ -1,0 +1,77 @@
+/* Funded tab. Tokens come from jobspresso.css (--jp-*), so light and dark themes both work. */
+.app .fd-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.app .fd-stat { display: flex; flex-direction: column; gap: 2px; padding: 16px 18px; background: var(--jp-card); border: 1px solid var(--jp-line); border-radius: 16px; min-width: 0; }
+.app .fd-stat.is-key { border-color: var(--jp-ok); background: var(--jp-okbg); }
+.app .fd-stat-v { font-family: 'Bricolage Grotesque', sans-serif; font-size: 32px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.app .fd-stat.is-key .fd-stat-v { color: var(--jp-ok); }
+.app .fd-stat-l { font-weight: 600; }
+.app .fd-stat-n { font-size: 12px; color: var(--jp-mute); }
+.app .fd-stat.is-key .fd-stat-n { color: var(--jp-ok); }
+
+
+.app .fd-controls { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 20px; }
+.app .fd-controls[hidden], .app .fd-count[hidden], .app .fd-empty[hidden] { display: none; }
+.app .fd-controls .chip b { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: .8; }
+.app .fd-sort { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--jp-mute); }
+.app .fd-sort select { min-height: 44px; min-width: 210px; padding: 0 10px; border: 1px solid var(--jp-line); border-radius: 10px; background: var(--jp-card); color: var(--jp-ink); font: inherit; font-weight: 500; }
+.app .fd-count { margin: -8px 0 0; font-size: 13px; }
+
+.app .fd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 16px; align-items: stretch; }
+.app .fd-card { --fd: var(--jp-mute); position: relative; display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 20px; overflow: hidden; background: var(--jp-card); border: 1px solid var(--jp-line); border-radius: 18px; }
+.app .fd-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px; background: var(--fd); }
+.app .fd-card[hidden] { display: none; }
+.app .fd-card.is-top { --fd: var(--jp-ok); border-color: var(--jp-ok); }
+.app .fd-card.is-hiring { --fd: var(--jp-accent); }
+.app .fd-card.is-lead { --fd: var(--jp-warn); }
+
+.app .fd-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.app .fd-head { display: flex; align-items: center; gap: 12px; }
+.app .fd-head .logo-tile { flex: none; width: 44px; height: 44px; border-radius: 12px; font-size: 20px; display: grid; place-items: center; color: #fff; font-weight: 700; }
+.app .fd-name { flex: 1; min-width: 0; font-size: 20px; overflow-wrap: anywhere; }
+.app .fd-when { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 0; font-size: 13px; color: var(--jp-mute); }
+.app .fd-rel { font-weight: 600; color: var(--jp-ink); }
+.app .fd-rel:not(:empty)::before { content: "· "; font-weight: 400; color: var(--jp-mute); }
+.app .fd-new { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 99px; background: var(--jp-accent); color: var(--on, #fff); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+
+.app .fd-pill { flex: none; display: inline-block; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; white-space: nowrap; background: var(--jp-soft); color: var(--jp-ink); }
+.app .fd-pill.is-top { background: var(--jp-ok); color: var(--on, #fff); }
+.app .fd-pill.is-hiring { background: var(--jp-soft); color: var(--jp-accent-dark); }
+.app .fd-pill.is-waiting { background: var(--jp-bg); color: var(--jp-mute); border: 1px solid var(--jp-line); }
+.app .fd-pill.is-lead { background: var(--jp-warnbg); color: var(--jp-warn); }
+
+.app .fd-news { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; background: var(--jp-bg); border: 1px solid var(--jp-line); color: var(--jp-ink); text-decoration: none; }
+.app .main a.fd-news { color: var(--jp-ink); }
+.app a.fd-news:hover { border-color: var(--jp-accent); }
+.app .fd-news-l { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--jp-mute); }
+.app .fd-news-t { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.app .fd-news-s { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; color: var(--jp-accent-dark); }
+.app .fd-news-s .ic { width: 14px; height: 14px; }
+
+.app .fd-panel { display: flex; align-items: center; gap: 14px; min-height: 56px; }
+.app .fd-panel .ring-score { flex: none; }
+.app .fd-big { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; font-weight: 700; }
+.app .fd-note { margin: 2px 0 0; font-size: 13px; color: var(--jp-mute); line-height: 1.45; }
+.app .fd-card.is-lead .fd-big, .app .fd-card.is-waiting .fd-big { color: var(--jp-mute); }
+
+.app .fd-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; }
+.app .fd-actions .btn { flex: 1 1 auto; text-decoration: none; }
+.app .fd-actions .btn .ic { width: 15px; height: 15px; }
+
+.app .fd-empty, .app .fd-empty-state { padding: 28px; text-align: center; background: var(--jp-card); border: 1px dashed var(--jp-line); border-radius: 16px; }
+.app .fd-empty-state { grid-column: 1 / -1; }
+.app .fd-empty-state code { padding: 2px 6px; border-radius: 6px; background: var(--jp-bg); }
+.app .fd-empty .btn { margin-left: 8px; }
+
+@media (max-width: 480px) {
+  .app .fd-card { padding: 16px; }
+  .app .fd-actions .btn { width: 100%; }
+}
+
+.app .main a.fd-news .fd-news-t { color: var(--jp-ink); }
+
+@media (max-width: 600px) {
+  .app .fd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .app .fd-stat { padding: 12px 14px; }
+  .app .fd-stat-v { font-size: 26px; }
+  .app .fd-stat-l { font-size: 13px; }
+}
