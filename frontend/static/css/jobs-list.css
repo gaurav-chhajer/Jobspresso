@@ -1,0 +1,142 @@
+/* Jobs > ranked role list. Tokens come from jobspresso.css (--jp-*), so light and dark both work. */
+.app .jl-viewbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 4px 0 14px; }
+.app .jl-count { margin: 0; font-size: 14px; }
+.app .jl-toggle { display: inline-flex; border: 1px solid var(--jp-line); border-radius: 10px; overflow: hidden; background: var(--jp-card); }
+.app .jl-toggle a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; font-weight: 600; font-size: 14px; color: var(--jp-ink); text-decoration: none; }
+.app .main .jl-toggle a { color: var(--jp-ink); }
+.app .jl-toggle a[aria-current="page"] { background: var(--jp-accent); color: var(--on, #fff); }
+.app .main .jl-toggle a[aria-current="page"] { color: var(--on, #fff); }
+
+/* two-pane layout: ranked list left, match detail right */
+.app .jobs-discovery.jl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.app .jobs-discovery.jl > .detail-card { margin-top: 0; }
+.app .jl-list { display: grid; gap: 16px; min-width: 0; }
+@media (min-width: 1100px) {
+  .app .jobs-discovery.jl { grid-template-columns: minmax(0, 1.2fr) minmax(380px, 1fr); }
+  .app .jobs-discovery.jl > .detail-card { position: sticky; top: 96px; max-height: calc(100vh - 116px); overflow: auto; scrollbar-width: thin; }
+}
+@media (max-width: 1099px) { .app .jobs-discovery.jl > .detail-card[data-job-id=""] { display: none; } }
+
+/* strength tiles double as filters once JS runs */
+
+.app .jl-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; }
+.app .jl-toolbar[hidden], .app .jl-more[hidden], .app .jl-nomatch[hidden], .app .jl-tier[hidden], .app .jr[hidden] { display: none; }
+.app .jl-quick { flex: 1 1 240px; min-width: 0; }
+.app .jl-quick input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--jp-line); border-radius: 10px; background: var(--jp-card); color: var(--jp-ink); font: inherit; }
+.app .jl-sort { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--jp-mute); }
+.app .jl-sort select { min-height: 44px; padding: 0 10px; border: 1px solid var(--jp-line); border-radius: 10px; background: var(--jp-card); color: var(--jp-ink); font: inherit; font-weight: 500; }
+
+/* tier sections */
+.app .jl-tier { --c: var(--jp-mute); min-width: 0; }
+.app .jl-tier.tier-strong { --c: var(--jp-ok); }
+.app .jl-tier.tier-moderate { --c: var(--jp-accent); }
+.app .jl-tier > summary { display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 2px 10px; padding: 10px 2px 12px; cursor: pointer; list-style: none; border-bottom: 2px solid var(--c); margin-bottom: 12px; }
+.app .jl-tier > summary::-webkit-details-marker { display: none; }
+.app .jl-tier-name { font-family: 'Bricolage Grotesque', sans-serif; font-size: 20px; font-weight: 700; }
+.app .jl-tier-count { padding: 1px 10px; border-radius: 99px; background: var(--c); color: var(--on, #fff); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.app .jl-tier-blurb { grid-column: 1 / -1; font-size: 13px; color: var(--jp-mute); }
+.app .jl-tier:not([open]) > summary { margin-bottom: 0; border-bottom-width: 1px; border-bottom-color: var(--jp-line); }
+.app .jl-tier:not([open]) > summary .jl-tier-name::after { content: "  +"; color: var(--jp-mute); }
+.app .jl-rows { display: grid; gap: 10px; }
+.app .jl-more { margin-top: 12px; width: 100%; }
+.app .jl-nomatch { padding: 24px; text-align: center; border: 1px dashed var(--jp-line); border-radius: 14px; background: var(--jp-card); }
+
+/* one role */
+.app .jr { --c: var(--jp-mute); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 14px 14px 14px 18px; overflow: hidden; background: var(--jp-card); border: 1px solid var(--jp-line); border-radius: 14px; transition: border-color .15s; }
+.app .jr::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--c); }
+.app .jr.tier-strong { --c: var(--jp-ok); }
+.app .jr.tier-moderate { --c: var(--jp-accent); }
+.app .jr:hover { border-color: var(--c); }
+.app .jr.is-selected { border-color: var(--jp-accent); background: var(--jp-soft); box-shadow: 0 0 0 1px var(--jp-accent); }
+.app .jr-score { display: flex; justify-content: center; align-self: start; min-width: 48px; }
+.app .jr .ring-score { width: 48px; height: 48px; color: var(--c); }
+.app .jr .ring-score b { font-size: 13px; }
+.app .jr .ring-score b small { display: none; }
+.app .jr-updating { font-size: 12px; font-weight: 700; color: var(--jp-mute); }
+.app .jr-main { display: grid; gap: 6px; min-width: 0; }
+.app .jr-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.app .jr-title { margin: 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.app .jr-link { color: var(--jp-ink); text-decoration: none; }
+.app .main .jr-link { color: var(--jp-ink); }
+.app .jr-link::after { content: ""; position: absolute; inset: 0; }
+.app .jr-link:hover { text-decoration: underline; }
+.app .jr-link:focus-visible { outline: none; }
+.app .jr:has(.jr-link:focus-visible) { outline: 3px solid var(--jp-accent); outline-offset: 2px; }
+.app .jr-save { position: relative; z-index: 1; flex: none; margin: 0; }
+.app .jr-save .btn { min-height: 34px; padding: 0 12px; font-size: 13px; border-radius: 8px; }
+.app .jr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 0; font-size: 13px; color: var(--jp-mute); }
+.app .jr-co { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--jp-ink); }
+.app .jr-co .logo-tile { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; display: inline-grid; place-items: center; color: #fff; font-weight: 700; }
+.app .jr-cov { display: flex; align-items: center; gap: 10px; }
+.app .jr-bar { display: flex; flex: 0 1 150px; gap: 2px; min-width: 60px; }
+.app .jr-bar i { flex: 1; height: 6px; border-radius: 3px; background: var(--jp-line); }
+.app .jr-bar i.found { background: var(--jp-ok); }
+.app .jr-bar i.part { background: var(--jp-accent); opacity: .6; }
+.app .jr-covt { font-size: 13px; color: var(--jp-mute); }
+.app .jr-covt strong { color: var(--jp-ink); }
+.app .jr-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.app .jr-chips li { padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--jp-soft); color: var(--jp-ink); }
+.app .jr-chips li.ok { background: var(--jp-okbg); color: var(--jp-ok); }
+.app .jr-chips li.ok::before { content: "\2713\00a0"; }
+.app .jr-chips li.gap { background: transparent; border: 1px dashed var(--jp-mute); color: var(--jp-mute); }
+.app .jr-chips li.gap::before { content: "\2212\00a0"; }
+.app .jr-chips li.rest { background: transparent; color: var(--jp-mute); font-weight: 500; }
+.app .jr.tier-stale { opacity: .8; }
+
+@media (max-width: 560px) {
+        .app .jr { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .app .jr-score { place-items: start; }
+}
+
+.app .main .jr .jr-title a.jr-link { color: var(--jp-ink); }
+.app .jr-chips li.rest { border: 0; padding-inline: 4px; }
+
+/* keep the results close to the top of the page */
+.app .jobs-filters { margin: 10px 0 8px; padding: 16px; gap: 14px; }
+.app .jobs-filters ~ .flt-note { margin: 0 0 8px; }
+.app #save-search { padding: 0 16px; margin: 0 0 4px; border-radius: 14px; }
+.app #save-search > summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; }
+.app #save-search[open] > summary { margin-bottom: 8px; }
+.app .jl-viewbar { margin: 8px 0 12px; }
+
+.app .top2 { margin-bottom: 0; }
+
+/* left rail: views with counts, then companies */
+.app .jl-rail { --c: var(--jp-mute); grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.app .jl-rail-h, .app .jl-rail-sub { display: none; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--jp-mute); }
+.app .jl-rail-h { font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; letter-spacing: -.01em; text-transform: none; color: var(--jp-ink); }
+.app .jl-views, .app .jl-cos { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.app .jl-cos { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 4px; }
+.app .jl-cos li { flex: none; }
+.app .jl-nav { --c: var(--jp-mute); display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; margin: 0; padding: 0 14px; border: 1px solid var(--jp-line); border-radius: 10px; background: var(--jp-card); color: var(--jp-ink); font: inherit; font-weight: 600; text-decoration: none; text-align: left; cursor: pointer; box-shadow: none; transform: none; }
+.app .main a.jl-nav { color: var(--jp-ink); }
+.app .jl-nav.tier-strong { --c: var(--jp-ok); }
+.app .jl-nav.tier-moderate { --c: var(--jp-accent); }
+.app .jl-nav:hover { border-color: var(--jp-accent); }
+.app .jl-nav[aria-pressed="true"], .app .jl-nav.is-current { background: var(--jp-accent); border-color: var(--jp-accent); color: var(--on, #fff); }
+.app .main a.jl-nav.is-current { color: var(--on, #fff); }
+.app .jl-n { min-width: 26px; padding: 1px 8px; border-radius: 99px; background: var(--jp-soft); color: var(--jp-ink); font-size: 12px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.app .jl-nav.tier-strong .jl-n { background: var(--jp-okbg); color: var(--jp-ok); }
+.app .jl-nav[aria-pressed="true"] .jl-n, .app .jl-nav.is-current .jl-n { background: rgba(255,255,255,.25); color: inherit; }
+.app .jl-con { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.app .jl-con .logo-tile { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; display: inline-grid; place-items: center; color: #fff; font-weight: 700; flex: none; }
+.app .jl-conn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.app .jl-tip { margin: 0; font-size: 13px; color: var(--jp-mute); }
+.app .jl-tip[hidden] { display: none; }
+.app .jl:not(.is-interactive) [data-next-role] { display: none; }
+
+@media (min-width: 1360px) {
+  .app .jobs-discovery.jl { grid-template-columns: 236px minmax(0, 1.2fr) minmax(380px, 1fr); }
+  .app .jl-rail { grid-column: auto; display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 6px; position: sticky; top: 96px; max-height: calc(100vh - 116px); overflow: auto; scrollbar-width: thin; }
+  .app .jl-rail-h, .app .jl-rail-sub { display: block; padding: 0 4px; }
+  .app .jl-rail-sub { margin-top: 12px; }
+  .app .jl-views { flex-direction: column; flex-wrap: nowrap; }
+  .app .jl-cos { flex-direction: column; flex-wrap: nowrap; overflow-x: visible; overflow-y: auto; max-height: 300px; }
+  .app .jl-nav { width: 100%; }
+  .app .jl-nav { border-color: transparent; background: transparent; }
+  .app .jl-nav:hover { background: var(--jp-soft); }
+  .app .jl-nav[aria-pressed="true"], .app .jl-nav.is-current { background: var(--jp-accent); border-color: var(--jp-accent); }
+  .app .jl-conn { max-width: 120px; }
+}
+
+.app .jl-nav { transition: none; }

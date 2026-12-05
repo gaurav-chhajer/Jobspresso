@@ -361,11 +361,17 @@ class WebFlowTests(unittest.TestCase):
         rows, pages = store.matches(self.conn, 1, filters, datetime.now(timezone.utc))
         self.assertEqual(len(rows), 20)
         self.assertEqual(pages, 2)
-        response = self.client.get('/jobs?min_score=85')
+        response = self.client.get('/jobs?min_score=85&view=company')
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'1 companies, 1 matching openings', response.data)
         self.assertIn(b'name="job_type"', response.data)
         self.assertIn(b'value="85"', response.data)
+        first = self.client.get('/jobs?min_score=0&sort=best')
+        second = self.client.get('/jobs?min_score=0&sort=best&page=2')
+        self.assertEqual(first.data.count(b'data-job-row '), 20)
+        self.assertEqual(second.data.count(b'data-job-row '), 9)
+        self.assertIn(b'Page 1 of 2', first.data)
+        self.assertIn(b'Page 2 of 2', second.data)
 
     def test_location_suggestions_use_active_posting_terms_and_escape_markup(self):
         self.seed_user()
@@ -470,7 +476,7 @@ class WebFlowTests(unittest.TestCase):
                     self.assertRegex(response.data, rb'href="/static/css/preferences.css\?v=[a-f0-9]{16}"')
                 elif route == "/jobs":
                     self.assertEqual(response.data.count(b"<script"), 4)
-                    self.assertRegex(response.data, rb'src="/static/js/job-selection.js\?v=[a-f0-9]{16}"')
+                    self.assertRegex(response.data, rb'src="/static/js/jobs-list.js\?v=[a-f0-9]{16}"')
                     self.assertIn("connect-src 'self'", policy)
                 else:
                     self.assertEqual(response.data.count(b"<script"), 3)
@@ -487,7 +493,7 @@ class WebFlowTests(unittest.TestCase):
         self.assertIn(b'role="status" aria-live="polite"', page.data)
         self.assertIn(b'name="job_id" value="2"', page.data)
         self.assertIn(b'name="csrf_token"', page.data)
-        script = re.search(rb'<script defer nonce="([^"]+)" src="/static/js/job-selection.js\?v=[a-f0-9]{16}"></script>', page.data)
+        script = re.search(rb'<script defer nonce="([^"]+)" src="/static/js/jobs-list.js\?v=[a-f0-9]{16}"></script>', page.data)
         self.assertIsNotNone(script)
         self.assertIn("script-src 'nonce-" + script.group(1).decode() + "'", page.headers['Content-Security-Policy'])
         self.assertIn("connect-src 'self'", page.headers['Content-Security-Policy'])
@@ -502,14 +508,14 @@ class WebFlowTests(unittest.TestCase):
         self.seed_user()
         self.conn.execute('UPDATE jobs SET company_id=1 WHERE id=2')
         self.conn.commit()
-        with self.client.get('/jobs?sort=best') as page:
+        with self.client.get('/jobs?sort=best&view=company') as page:
             self.assertEqual(page.status_code,200)
             self.assertIn(b'aria-label="Matched companies"',page.data)
             self.assertEqual(page.data.count(b'data-company-panel='),1)
             self.assertEqual(page.data.count(b'data-role-id='),2)
             self.assertIn(b'2 of 2 matching roles shown',page.data)
-            self.assertIn(b'Skill coverage',page.data)
-            self.assertIn(b'1 of 2 skills found',page.data)
+            self.assertIn(b'Requirement coverage',page.data)
+            self.assertIn(b'Complete requirement coverage is unavailable',page.data)
             self.assertNotIn(b'data-role-step',page.data)
             self.assertNotIn(b'class="company-role" hidden',page.data)
 
@@ -525,12 +531,12 @@ class WebFlowTests(unittest.TestCase):
                 store_score(self.conn, 1, 1, dict(fit_score=score, reasoning='Estimate',
                             matched_skills=['Python'], missing_requirements=['SQL']))
                 self.conn.commit()
-                with self.client.get('/jobs?min_score=0&company=1') as page:
+                with self.client.get('/jobs?min_score=0&company=1&view=company') as page:
                     self.assertEqual(page.status_code, 200)
                     self.assertIn(('company-role role-' + tier).encode(), page.data)
                     self.assertIn(('class="role-tier">' + label).encode(), page.data)
                     self.assertIn(b'Resume-to-JD alignment estimate', page.data)
-                    self.assertIn(b'1 of 2 skills found', page.data)
+                    self.assertIn(b'Complete requirement coverage is unavailable', page.data)
 
     def test_account_pages_use_jobspresso_theme_and_nonce_protected_loader(self):
         nonces = []

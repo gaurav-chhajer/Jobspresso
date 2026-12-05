@@ -92,8 +92,25 @@ def match(row):
     item["missing_requirements"] = skill_list(item["missing_requirements"])
     item["evaluation"] = validate_evaluation(json.loads(item["evaluation_json"])) if item.get("evaluation_json") else None
     item["deterministic"] = _deterministic_breakdown(item.get("deterministic_json"))
+    item["requirement_coverage"] = requirement_coverage(item["deterministic"])
     item["url"] = safe_url(item["url"] or "")
     return item
+
+
+def requirement_coverage(breakdown):
+    """Summarize whole assessed clauses without equating keywords to evidence."""
+    groups = {status: [] for status in ("supported", "partial", "no_evidence", "manual_review")}
+    evidence = breakdown.get("requirement_evidence") if breakdown else None
+    if evidence is None:
+        return dict(available=False, total=0, **groups)
+    if not isinstance(evidence, list) or len(evidence) > 1000:
+        raise ValueError("Invalid saved requirement coverage")
+    for entry in evidence:
+        if (not isinstance(entry, dict) or entry.get("status") not in groups or
+                not isinstance(entry.get("jd"), str) or not entry["jd"].strip()):
+            raise ValueError("Invalid saved requirement coverage entry")
+        groups[entry["status"]].append(entry["jd"])
+    return dict(available=bool(evidence), total=len(evidence), **groups)
 
 
 def _deterministic_breakdown(value):

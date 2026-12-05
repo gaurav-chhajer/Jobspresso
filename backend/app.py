@@ -393,7 +393,7 @@ def create_app(database_path=None, upload_dir=None):
         if data["user"]:
             conn = connection()
             user_id = data["user"]["id"]
-            data["company_cards"] = True
+            data["company_cards"] = request.args.get('view') == 'company'
             from backend import pipeline_skeleton
             filtering_user = pipeline_skeleton.account_filtering_user(conn, data['user'])
             eligibility_sql = ''
@@ -406,10 +406,13 @@ def create_app(database_path=None, upload_dir=None):
             data["matches"], data["pages"] = store.matches(conn, user_id, data, utc_now())
             mark_time("matches")
             data["company_groups"] = []
+            groups_by_id = {}
             for item in data["matches"]:
-                if not data["company_groups"] or data["company_groups"][-1]["id"] != item["company_id"]:
-                    data["company_groups"].append(dict(id=item["company_id"], name=item["company_name"], roles=[]))
-                data["company_groups"][-1]["roles"].append(item)
+                if item["company_id"] not in groups_by_id:
+                    group = dict(id=item["company_id"], name=item["company_name"], roles=[])
+                    groups_by_id[item["company_id"]] = group
+                    data["company_groups"].append(group)
+                groups_by_id[item["company_id"]]["roles"].append(item)
             data["saved_searches"] = conn.execute("SELECT id,name,filters_json FROM saved_searches WHERE user_id=? ORDER BY name LIMIT 50", (user_id,)).fetchall()
             data["saved_searches"] = [dict(row, link=url_for("jobs", **json.loads(row["filters_json"]))) for row in data["saved_searches"]]
             if selected_id:
