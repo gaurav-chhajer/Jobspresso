@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import score_ring, csrf %}
+{% block title %}Reach out &middot; Jobspresso{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-out.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-out.js') }}"></script>{% endblock %}
+{% block content %}
+{% set role = reach_data.job %}{% set company = reach_data.company %}
+<div class="ro" id="ro" data-csrf="{{ csrf_token() }}">
+<div class="ro-head"><div><p class="ro-crumb"><a href="{{ reach_data.jobsUrl }}">Jobs</a> / {{ role.title }} / Reach out</p><h1>Reach out at {{ company.name }}</h1></div>
+<ol class="ro-steps" id="ro-steps" aria-label="Progress"><li data-step="choose" aria-current="step">Choose people</li><li data-step="write">Write</li><li data-step="review">Review</li></ol></div>
+<noscript><p class="ro-note">Enable JavaScript to select contacts and edit drafts.</p></noscript>
+<p id="ro-live" role="status" aria-live="polite" class="ro-m"></p>
+<section class="ro-panel" id="ro-choose" aria-labelledby="ro-choose-h">
+<h2 class="visually-hidden" id="ro-choose-h" tabindex="-1" data-focus>Choose people to contact</h2>
+<div class="ro-grid"><aside class="ro-side">
+<div class="ro-card ro-ctx"><div class="ro-ctx-top">{% if role.score is not none %}{{ score_ring(role.score) }}{% endif %}<div><p class="ro-strong">{{ role.title }}</p><p class="ro-m">{{ company.name }}{% if role.location %} &middot; {{ role.location }}{% endif %}</p></div></div>
+<p class="ro-lbl">DRAFT CONTEXT</p><p class="ro-m">Your saved resume and this job description</p>{% if role.postingUrl %}<a href="{{ role.postingUrl }}" target="_blank" rel="noopener noreferrer">View job posting</a>{% endif %}</div>
+<div class="ro-card ro-ctx"><p class="ro-lbl">CONTACT SOURCES</p><p class="ro-m">Publicly found emails include supporting page evidence. Prospeo results include the provider's verification method and current employer record. Review each person's current role before using their address.</p></div>
+</aside><div class="ro-card ro-list">
+{% if not reach_data.contacts %}{% include 'admin_contacts.html' %}{% else %}
+<div class="ro-tools"><div class="ro-tabs" id="ro-tabs" role="group" aria-label="Filter people"></div><label class="visually-hidden" for="ro-q">Search people</label><input class="ro-in ro-q" id="ro-q" type="search" maxlength="100" placeholder="Search name, title or email"></div>
+<div id="ro-people"></div><div class="ro-foot"><span><b id="ro-count">0 selected</b><span class="ro-m"> &middot; a separate draft for each person</span></span><button class="btn p" id="ro-start" type="button" disabled>Select people to write to</button></div>
+{% endif %}
+</div></div></section>
+<section class="ro-panel" id="ro-write" aria-labelledby="ro-write-h" hidden>
+<div class="ro-bar"><div><p class="ro-lbl" id="ro-pos"></p><h2 id="ro-write-h" tabindex="-1" data-focus></h2></div><div class="ro-bar-btns"><button class="btn ghost" type="button" id="ro-back-people">Back to people</button><button class="btn ghost" type="button" id="ro-prev">Previous</button><button class="btn p" type="button" id="ro-next">Review emails</button></div></div>
+<div class="ro-grid is-compose"><div class="ro-card ro-compose">
+<div class="ro-line"><span class="ro-lbl ro-w">TO</span><span class="ro-chip" id="ro-to"></span><span class="ro-b is-l" id="ro-verification">Published</span></div>
+<div class="ro-line"><label class="ro-lbl ro-w" for="ro-subject">SUBJECT</label><input class="ro-in" id="ro-subject" maxlength="200"></div>
+<div class="ro-line ro-split"><span class="ro-strong">Message <span class="ro-b is-l">AI draft &middot; edit freely</span></span><button class="btn ghost" type="button" id="ro-regen">Regenerate</button></div>
+<p class="ro-m" id="ro-load" role="status" hidden>Writing your draft&hellip;</p><p class="ro-error" id="ro-draft-err" role="alert" hidden></p><a id="ro-sign-in" href="{{ url_for('accounts.login') }}" target="_blank" rel="noopener noreferrer" hidden>Sign in again</a>
+<label class="visually-hidden" for="ro-body">Message</label><textarea class="ro-in ro-body" id="ro-body" rows="12" maxlength="6000"></textarea>
+<p class="ro-m ro-small">Regenerate replaces the current draft.</p>
+{% if role.postingUrl %}<p class="ro-m ro-small">Job posting &middot; {{ role.postingUrl }}</p>{% endif %}
+</div><aside class="ro-side"><div class="ro-card ro-ctx"><label class="ro-lbl" for="ro-purpose">EMAIL PURPOSE</label><select class="ro-in" id="ro-purpose" aria-describedby="ro-purpose-help ro-purpose-pending"><option value="job_enquiry">General job enquiry</option><option value="referral">Ask for a referral</option><option value="networking">Networking introduction</option></select><p class="ro-m ro-small" id="ro-purpose-help">Choose a purpose, then use Regenerate to update this person's draft.</p><p class="ro-m ro-small" id="ro-purpose-pending" role="status" hidden>Purpose changed. Regenerate to apply it; your current text is unchanged.</p></div>
+<div class="ro-card ro-ctx"><p class="ro-lbl">RESUME CONTEXT</p><p class="ro-m">{% if reach_data.resumeAvailable %}The AI uses your saved resume and this job description.{% else %}Save your resume to generate a draft, or write your message in the editor.{% endif %}</p><a href="{{ url_for('resume') }}">Manage saved resume</a></div>
+<div class="ro-card ro-ctx"><p class="ro-lbl">DRAFT REVIEW</p><p class="ro-m">Check the qualifications, role and recipient before copying your draft.</p><button class="btn" id="ro-copy" type="button">Copy email draft</button></div></aside></div></section>
+<section class="ro-panel" id="ro-review" aria-labelledby="ro-review-h" hidden>
+<h2 id="ro-review-h" tabindex="-1" data-focus>Review email drafts</h2><div class="ro-grid is-compose"><div class="ro-card ro-prev"><div class="ro-tabs ro-tabs-line" id="ro-rtabs" role="group" aria-label="Choose a draft"></div><div class="ro-prev-head"><p>To <span id="ro-r-to"></span></p><p class="ro-strong" id="ro-r-subject"></p></div><div class="ro-prev-body ro-pre" id="ro-r-body"></div><div class="ro-prev-foot"><button class="btn ghost" id="ro-r-edit" type="button">Edit this email</button><button class="btn p" id="ro-r-copy" type="button">Copy email draft</button></div></div><aside class="ro-side"><div class="ro-card ro-ctx"><p class="ro-lbl">SAVED CONTACT EVIDENCE</p><a id="ro-r-source" target="_blank" rel="noopener noreferrer">Source record</a><p class="ro-m" id="ro-r-evidence"></p></div><button class="btn ghost" id="ro-back-edit" type="button">Back to edit</button></aside></div>
+</section></div><script type="application/json" id="reach-data">{{ reach_data|tojson }}</script>
+{% endblock %}

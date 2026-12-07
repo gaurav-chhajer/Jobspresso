@@ -1,0 +1,104 @@
+/* Reach out flow. Tokens come from jobspresso.css (--jp-*), so light and dark both work. */
+.app .ro { display: flex; flex-direction: column; gap: 18px; font-size: 16px; }
+.app .ro .btn { border-radius: 12px; font-size: 16px; min-height: 48px; }
+.app .ro .ro-m { font-size: 16px; }
+.app .ro .ro-small { font-size: 13px; }
+.app .ro #ro-live:empty { display: none; }
+.app .ro-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+.app .ro-crumb { margin: 0 0 4px; font-size: 13px; color: var(--jp-mute); }
+.app .ro-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; counter-reset: ros; }
+.app .ro-steps li { display: flex; align-items: center; gap: 8px; color: var(--jp-mute); font-weight: 600; counter-increment: ros; }
+.app .ro-steps li::before { content: counter(ros); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--jp-line); font-size: 13px; }
+.app .ro-steps li[aria-current="step"] { color: var(--jp-ink); }
+.app .ro-steps li[aria-current="step"]::before { background: var(--jp-accent); border-color: var(--jp-accent); color: var(--on, #fff); }
+.app .ro-steps li.is-done::before { content: "\2713"; background: var(--jp-ok); border-color: var(--jp-ok); color: var(--on, #fff); }
+.app .ro-panel[hidden], .app .ro [hidden] { display: none; }
+.app .ro-panel { display: flex; flex-direction: column; gap: 16px; }
+.app .ro-note { padding: 12px 16px; border-radius: 12px; background: var(--jp-warnbg); color: var(--jp-warn); font-weight: 600; }
+
+.app .ro-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (min-width: 1000px) {
+  .app .ro-grid { grid-template-columns: 300px minmax(0, 1fr); }
+  .app .ro-grid.is-compose { grid-template-columns: minmax(0, 1fr) 340px; }
+}
+.app .ro-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.app .ro-card { background: var(--jp-card); border: 1px solid var(--jp-line); border-radius: 16px; min-width: 0; }
+.app .ro-ctx { display: flex; flex-direction: column; gap: 8px; padding: 18px; }
+.app .ro-ctx p, .app .ro-prev-head p { margin: 0; }
+.app .ro-ctx-top { display: flex; align-items: center; gap: 12px; }
+.app .ro-strong { font-weight: 700; }
+.app .ro-m { color: var(--jp-mute); }
+.app .ro-small { font-size: 13px; }
+.app .ro-rule { border-top: 1px solid var(--jp-line); padding-top: 10px; margin-top: 4px; }
+.app .ro-lbl { font-size: 13px; font-weight: 700; letter-spacing: .06em; color: var(--jp-mute); }
+.app .ro-chip { align-self: flex-start; display: inline-block; margin: 0; padding: 3px 10px; border-radius: 99px; background: var(--jp-soft); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.app .ro-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--jp-mute); }
+.app .ro-field select, .app .ro-in { min-height: 44px; padding: 0 12px; border: 1px solid var(--jp-line); border-radius: 10px; background: var(--jp-card); color: var(--jp-ink); font: inherit; width: 100%; }
+.app textarea.ro-in { display: block; padding: 14px; line-height: 1.65; font-size: 15px; resize: vertical; min-height: 280px; }
+.app .ro-b { display: inline-block; margin: 0; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 700; white-space: nowrap; background: var(--jp-soft); color: var(--jp-ink); }
+.app .ro-b.is-v { background: var(--jp-okbg); color: var(--jp-ok); }
+.app .ro-b.is-l { background: var(--jp-warnbg); color: var(--jp-warn); }
+.app .ro-b.is-u { background: transparent; border: 1px dashed var(--jp-mute); color: var(--jp-mute); }
+
+.app .ro-list { overflow: hidden; }
+.app .ro-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--jp-line); }
+.app .ro-tabs { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.app .ro-tab { min-height: 44px; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--jp-mute); font: inherit; font-weight: 700; cursor: pointer; box-shadow: none; transform: none; border-radius: 0; }
+.app .ro-tab[aria-pressed="true"] { color: var(--jp-accent-dark); border-bottom-color: var(--jp-accent); }
+.app .ro-tab b { margin-left: 4px; }
+.app .ro-q { width: 240px; max-width: 100%; }
+.app .ro-gh { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 16px; background: var(--jp-soft); }
+.app .ro-gh .btn { min-height: 36px; padding: 0 12px; }
+.app .ro-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; border-top: 1px solid var(--jp-line); }
+.app .ro-row label { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; cursor: pointer; line-height: 1.5; overflow-wrap: anywhere; }
+.app .ro-row input[type="checkbox"], .app .ro-check input { width: 20px; height: 20px; accent-color: var(--jp-accent); flex: none; }
+.app .ro-av { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--jp-soft); font-weight: 700; }
+.app .ro-src { font-size: 13px; }
+.app .ro-empty { padding: 28px; text-align: center; color: var(--jp-mute); }
+.app .ro-warn { margin: 0; padding: 10px 16px; background: var(--jp-warnbg); color: var(--jp-warn); font-weight: 600; }
+.app .ro-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; background: var(--jp-soft); }
+
+.app .ro-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.app .ro-bar h2, .app #ro-review-h { margin: 0; }
+.app .ro-bar-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.app .ro-bar p { margin: 0 0 2px; }
+.app .ro-compose { display: flex; flex-direction: column; gap: 14px; padding: 22px; }
+.app .ro-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.app .ro-line.ro-split { justify-content: space-between; border-top: 1px solid var(--jp-line); padding-top: 14px; }
+.app .ro-w { width: 72px; }
+.app .ro-line .ro-in { flex: 1; width: auto; min-width: 200px; }
+.app .ro-pre { white-space: pre-line; margin: 0; }
+.app .ro-load { min-height: 280px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.app .ro-load p { margin: 0 0 4px; }
+.app .ro-sk { display: block; height: 14px; border-radius: 7px; background: var(--jp-soft); }
+.app .ro-s2 { width: 90%; } .app .ro-s3 { width: 55%; }
+.app .ro-toggles { display: flex; flex-wrap: wrap; gap: 4px 22px; }
+.app .ro-check { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.app .ro-ctx .ro-check { align-items: flex-start; }
+.app .ro-error { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--jp-warnbg); color: var(--jp-warn); font-weight: 600; }
+.app .ro-res { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; cursor: pointer; }
+.app .ro-res input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--jp-accent); flex: none; }
+.app .ro-res span { display: block; overflow-wrap: anywhere; }
+
+.app .ro-prev { overflow: hidden; }
+.app .ro-tabs-line { padding: 0 12px; border-bottom: 1px solid var(--jp-line); }
+.app .ro-prev-head { display: flex; flex-direction: column; gap: 4px; padding: 20px 22px; border-bottom: 1px solid var(--jp-line); overflow-wrap: anywhere; }
+.app .ro-prev-body { padding: 20px 22px; line-height: 1.65; font-size: 15px; overflow-wrap: anywhere; }
+.app .ro-prev-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 22px 22px; }
+.app .ro-checks { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.app .ro-checks li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.app .ro-side > .btn { width: 100%; text-decoration: none; }
+.app .ro-sentlist { overflow: hidden; }
+.app .ro-sent-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 22px; border-bottom: 1px solid var(--jp-line); }
+.app .ro-sent-head h2, .app .ro-sent-head p { margin: 0; }
+
+@media (max-width: 560px) {
+  .app .ro-compose { padding: 16px; }
+  .app .ro-w { width: 100%; }
+  .app .ro-bar-btns .btn { flex: 1 1 auto; }
+  .app .ro-q { width: 100%; }
+}
+
+.app .ro .ro-tab { border: 0 solid transparent; border-bottom-width: 3px; border-bottom-color: transparent; background: none; box-shadow: none; border-radius: 0; color: var(--jp-mute); }
+.app .ro .ro-tab:hover { color: var(--jp-ink); }
+.app .ro .ro-tab[aria-pressed="true"] { color: var(--jp-accent-dark); border-bottom-color: var(--jp-accent); }

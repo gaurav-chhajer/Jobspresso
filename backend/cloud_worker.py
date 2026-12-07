@@ -950,4 +950,6 @@ def register_routes(application, connection, database):
     web_discovery.register_routes(routes, connection, database)
     from backend import catalog_ingestion
     catalog_ingestion.register_routes(routes, connection, database)
+    from backend import contact_queue
+    contact_queue.register_routes(routes, connection)
     application.register_blueprint(routes)

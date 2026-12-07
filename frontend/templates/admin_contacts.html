@@ -1,0 +1,10 @@
+{% if search_state and search_state.status == 'running' and not stale %}
+<div class="ro-ctx"><p role="status">A contact search is queued or running for this company. Keep the PC worker online and check for results.</p><a class="btn" href="{{ url_for('admin.reach_out',job_id=job.id) }}">Check results</a></div>
+{% else %}
+<form method="post" action="{{ url_for('admin.fetch_job_contacts',job_id=job.id) }}" class="ro-ctx">{{ csrf() }}<input type="hidden" name="retry" value="yes">
+{% if search_state and search_state.status == 'failed' %}<p role="alert">{{ search_failure_message or 'The contact search failed. Check local SearXNG and Gemini configuration, then retry.' }}</p>
+{% elif stale %}<p role="status">The previous search stopped responding. You can retry.</p>
+{% elif search_state %}<p role="status">Read {{ search_state.pages_read }} public pages. No published work emails could be matched to named hiring contacts at {{ reach_data.company.name }}.</p>
+{% else %}<p>No saved contacts for this company.</p>{% endif %}
+<button class="btn p" type="submit">{{ 'Search again' if search_state else 'Find company contacts' }}</button></form>
+{% endif %}

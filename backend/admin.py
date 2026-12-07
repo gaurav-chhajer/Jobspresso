@@ -597,4 +597,7 @@ def register_routes(app, connection, context, now, database, uploads):
             return 'Choose an action and confirm email sending.',400
         return destination('invites')
 
+    from backend import contact_discovery, reach_out
+    contact_discovery.register_routes(routes, connection, context, now, PAGES, audit)
+    reach_out.register_routes(routes, connection, context, now, audit)
     app.register_blueprint(routes)

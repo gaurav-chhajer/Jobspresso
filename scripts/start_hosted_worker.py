@@ -2,6 +2,7 @@
 
 import logging
 import os
+import threading
 
 from dotenv import dotenv_values
 from logging.handlers import RotatingFileHandler
@@ -22,16 +23,23 @@ def main():
     previous_level = root_logger.level
     root_logger.setLevel(logging.INFO)
     root_logger.addHandler(handler)
+    contact_stop = threading.Event()
+    contact_thread = None
     try:
         load_hosted_environment(PROJECT_ROOT / ".env")
         # Explicitly configured provider key slots must replace stale inherited values.
         private_values=dotenv_values(PROJECT_ROOT / '.env', interpolate=False)
         for name in ('GROQ_API_KEY','GROQ_API_KEY_2','GROQ_API_KEY_3','GROQ_API_KEY_4','GROQ_API_KEY_5',
                      'GROQ_API_KEY_6','GROQ_API_KEY_7',
-                     'TAVILY_API_KEY','TAVILY_API_KEY_2','TAVILY_API_KEY_3'):
+                     'TAVILY_API_KEY','TAVILY_API_KEY_2','TAVILY_API_KEY_3','PROSPEO_API_KEY'):
             if name in private_values:
                 os.environ[name]=private_values[name] or ''
         from scripts import watch_hosted_jobs
+        if os.environ.get('PROSPEO_API_KEY', '').strip():
+            from scripts import run_contact_worker
+            contact_thread = threading.Thread(target=run_contact_worker.run, args=(contact_stop,),
+                                              name='contact-worker', daemon=True)
+            contact_thread.start()
 
         logger.info("Sign-in worker starting: hosted database, durable feed recovery, local deterministic scoring and immediate match-only email.")
         status = watch_hosted_jobs.main(["--run", "--provider", "deterministic"])
@@ -43,6 +51,11 @@ def main():
                      type(error).__name__)
         return 1
     finally:
+        contact_stop.set()
+        if contact_thread is not None:
+            contact_thread.join(timeout=240)
+            if contact_thread.is_alive():
+                logger.error('Contact worker did not stop within its bounded request budget')
         root_logger.removeHandler(handler)
         root_logger.setLevel(previous_level)
         handler.close()

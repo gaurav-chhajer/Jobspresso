@@ -1916,3 +1916,31 @@ budget; HTTP 507 retains pending local payloads and reports unresolved capacity.
 The admin board catalog distinguishes imported CSV observations, pending sources,
 verified listing/eligible/saved counts and failures. Registration alone is not
 proof of successful fetching or scoring.
+
+
+## Admin Reach Out
+
+The Jobs detail card is visible only to administrators. A click reuses saved
+company contacts or queues a lookup for the authenticated PC worker. Run
+`python -B -m scripts.run_contact_worker` with the existing private HTTPS site
+origin, worker credential and `PROSPEO_API_KEY` in the PC's `.env`. The host keeps
+the authoritative contacts database; the Prospeo key stays on the PC. Claims use
+a fifteen-minute lease and results require matching run/claim tokens. The worker
+polls every ten seconds, performs at most one search and five email reveals per
+company, and obeys Free-plan credit checks and request spacing. No mobile lookup
+or email sending is performed. Failed/uncertain requests are not silently retried.
+Keep the PC online and use Check results on queued searches.
+
+Draft generation runs on the host with private `GEMINI_API_KEY` and `GEMINI_MODEL`.
+Choose General job enquiry, Ask for a referral, or Networking introduction.
+Changing purpose preserves edits until Regenerate is clicked. Each person keeps
+their own choice while the page remains open. Drafts are editable and are not sent.
+Session expiry and non-JSON responses show actionable messages and preserve other
+edited drafts on the open page. Copy drafts before signing in and reloading.
+
+Only named, provider-verified work addresses with supported current hiring roles
+are accepted. Generic/masked addresses and unrelated roles are excluded. Provider
+verification and employer records are stored as evidence, not represented as fetched
+public quotations. Empty category tabs and provider badges are hidden. The feature
+remains restricted to internal admin evaluation; public redistribution is not
+included in Prospeo's standard license.

@@ -249,7 +249,7 @@ def create_app(database_path=None, upload_dir=None):
             response.headers["Content-Security-Policy"] += (
                 f"; script-src 'nonce-{g.script_nonce}'; script-src-attr 'none'"
             )
-        if request.endpoint in ('workflow_monitor_page', 'jobs', 'settings_page'):
+        if request.endpoint in ('workflow_monitor_page', 'jobs', 'settings_page', 'admin.reach_out'):
             response.headers['Content-Security-Policy'] += "; connect-src 'self'"
         if "timing_start" in g and g.get("user"):
             mark_time("finish")
@@ -443,6 +443,10 @@ def create_app(database_path=None, upload_dir=None):
                     application.logger.warning("Job description unavailable (job_id=%s)", data["selected"]["job_id"])
                     data["selected"]["description"] = "The saved posting has no usable description. Read the source posting before applying."
         mark_time("details")
+        data['reach_out_enabled'] = bool(g.account and g.account['is_admin'])
+        if data['reach_out_enabled']:
+            from backend.reach_out import decorate_matches
+            decorate_matches(connection(), data['matches'] + ([data['selected']] if data['selected'] else []))
         return render("jobs", data)
 
     def resume_draft_page(job, improved_resume, message, status=200):
