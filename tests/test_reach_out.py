@@ -42,6 +42,26 @@ class ReachOutTests(unittest.TestCase):
             self.assertEqual(self.draft({'contact_id': 1}).status_code, 403)
             generate.assert_not_called()
 
+    def test_search_states_use_user_facing_copy_without_search_engine_details(self):
+        from tests.test_admin_integration import NOW
+        for status, started, expected in (
+                ('running', NOW.isoformat(), b"looking for confirmed hiring contacts at Alpha"),
+                ('complete', NOW.isoformat(), b"find any confirmed hiring contacts at Alpha"),
+                ('failed', NOW.isoformat(), b"complete your contact search"),
+                ('running', '2020-01-01T00:00:00+00:00', b"taking longer than expected")):
+            with self.subTest(status=status, started=started):
+                with self.conn:
+                    self.conn.execute('''INSERT INTO company_contact_searches(company_id,run_id,status,started_at,pages_read)
+                        VALUES(1,'copy-check',?,?,0) ON CONFLICT(company_id) DO UPDATE SET
+                        status=excluded.status,started_at=excluded.started_at''', (status, started))
+                page = self.client.get('/jobs/1/reach-out')
+                self.assertEqual(page.status_code, 200)
+                self.assertIn(expected, page.data)
+                for internal in (b'PC worker', b'public pages', b'SearXNG', b'Gemini configuration'):
+                    self.assertNotIn(internal, page.data)
+                self.assertIn(b'Refresh results' if status == 'running' and started == NOW.isoformat()
+                              else b'Search again', page.data)
+
     def test_draft_uses_saved_company_contact_resume_and_job(self):
         contact_id = self.save_contact()
         with patch('backend.recruiter_ai.generate', return_value={'subject': 'Engineering role', 'body': 'Hello Priya'}) as generate:
