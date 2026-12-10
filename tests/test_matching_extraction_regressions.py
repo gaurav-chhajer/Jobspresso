@@ -9,6 +9,38 @@ from backend import matching_extraction as extraction
 
 
 class ExtractionPatchTests(unittest.TestCase):
+    def test_verified_heading_variants_match_explicit_requirements(self):
+        body=("\n2+ years of software engineering experience.\nStrong Python programming skills."
+              "\nHands-on experience with AWS or GCP.\nExperience building REST APIs."
+              "\nStrong SQL skills.\nBonus Points\nDocker experience."
+              "\nBenefits\nFlexible working hours.")
+        def signature(heading):
+            return [(row['text'],row['priority'],row['skills'],row['minimum_years'])
+                    for row in extraction.extract_jd_requirements(
+                        'About Acme\nWe build customer products.\n'+heading+body)]
+        expected=signature('Requirements')
+        for heading in ('What You Bring','What You Bring to the Team','What You Need',
+                        'What We Need From You','Your Background','Your Qualifications',
+                        'Skills and Experience','Skills & Experience'):
+            for rendered in (heading,heading.upper()+':', '## '+heading):
+                with self.subTest(heading=rendered):
+                    self.assertEqual(signature(rendered),expected)
+
+    def test_short_bring_heading_preserves_required_clauses_and_bonus_boundary(self):
+        for heading in ("What You'll Bring", "What You’ll Bring", "What You Will Bring"):
+            with self.subTest(heading=heading):
+                requirements=extraction.extract_jd_requirements(
+                    "About Avoca\nWe build customer service products.\n"+heading+
+                    "\n2+ years of software engineering experience.\nStrong Python programming skills."
+                    "\nHands-on experience with AWS or GCP.\nBonus Points\nDocker experience."
+                    "\nBenefits\nFlexible working hours.")
+                required=[row for row in requirements if row['priority']=='must_have']
+                self.assertTrue(any(row['minimum_years']==2 for row in required))
+                self.assertTrue(any('Python' in row['skills'] for row in required))
+                self.assertTrue(any('AWS' in row['skills'] or 'GCP' in row['skills'] for row in required))
+                self.assertTrue(any(row['priority']=='nice_to_have' and 'Docker' in row['skills'] for row in requirements))
+                self.assertFalse(any('Flexible working' in row['text'] for row in requirements))
+
     def test_unknown_token_completes_within_timeout(self):
         subprocess.run(
             [sys.executable, "-B", "-c",

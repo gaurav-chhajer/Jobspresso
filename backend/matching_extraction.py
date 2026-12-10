@@ -26,7 +26,7 @@ TAXONOMY_VERSION = _TAXONOMY["taxonomy_version"]
 IMPLIES = {source: tuple(targets) for source, targets in _TAXONOMY["implies"].items()}
 BLOCKED_SKILL_PAIRS = frozenset(frozenset(pair) for pair in _TAXONOMY["blocked_pairs"])
 FUZZY_SKILL_THRESHOLD = 0.92
-PARSER_VERSION = "jd-requirements-v30"
+PARSER_VERSION = "jd-requirements-v34"
 
 
 _SECTION_NAMES = {
@@ -39,6 +39,9 @@ _SECTION_NAMES = {
     "projects": ("projects", "personal projects", "academic projects", "selected projects"),
     "education": ("education", "academic background", "qualifications"),
     "requirements": ("requirements", "qualifications", "key requirements", "required skills", "who you are",
+                     "must-haves", "must-haves (min. qualifications)", "what we look for", "the winning recipe",
+                     "what you bring", "what you bring to the team", "what you need", "what we need from you",
+                     "your background", "your qualifications", "skills and experience", "skills & experience",
                      "what sets you apart", "skills you'll need to bring",
                      "minimum qualifications", "basic qualifications", "must have", "must haves", "what you will need", "what you'll need",
                      "what we are looking for", "what we're looking for", "required qualifications",
@@ -47,7 +50,7 @@ _SECTION_NAMES = {
                      "we'd love to hear from you if you have", "qualifications and skills",
                      "key skills & competencies", "required skills and qualifications",
                      "what are we looking for", "must have qualifications", "the experience we need",
-                     "what you'll bring to the role", "what you'll bring to the table", "candidate persona",
+                     "what you'll bring", "what you will bring", "what you'll bring to the role", "what you'll bring to the table", "candidate persona",
                      "what do we expect from you", "what you need to succeed", "ideal candidate profile", "required skills/certs",
                      "expectations/ requirements", "essential skills", "qualifications and education requirements",
                      "skills that will help you succeed in this role", "superpowers/ skills that will help you succeed in this role"),
@@ -62,7 +65,7 @@ _SECTION_NAMES = {
                           "where you'll be", "pay transparency disclosure", "a note on compensation",
                           "your sales environment", "compensation, perks & benefits", "why you'll love it here",
                           "recruitment fraud alert", "recruiting security", "why this role", "what we are building",
-                          "our values", "what else", "about the team", "additional information",
+                          "our values", "what else", "about the team", "the team", "additional information",
                           "recruitment process", "pay and benefits information", "pay transparency details",
                           "expected pay range", "compensation & benefits", "perks & benefits",
                           "our people pledge", "some things you'll enjoy", "by joining us you gain",
@@ -72,12 +75,14 @@ _SECTION_NAMES = {
                           "certifications (if blank, certifications not specified)",
                           "sounds exciting", "join us", "join us.", "why mercor", "pay range", "bonus structure", "success measures"),
     "responsibilities": ("responsibilities", "what you will do", "what you'll do", "the role",
+                          "about this role", "on the job", "role & responsibilities",
                           "about the role", "job responsibilities", "key responsibilities",
                           "key job responsibilities", "core responsibilities", "what you'll be doing",
                           "what will you be doing", "role and responsibilities", "what you'll achieve",
                           "daily adventures & responsibilities"),
     "nice_to_have": ("additional experience (not required)", "optional", "optional (not required)", "good to have", "good-to-have skills", "nice-to-have", "preferred", "preferred qualification", "preferred qualifications", "preferred skills", "nice to have", "nice to haves", "nice-to-haves", "bonus", "bonus points",
                       "additional qualifications", "bonus qualifications", "optional skills", "desired",
+                      "good to haves", "preferred candidate profile",
                       "bonus if you have", "candidates with the following experience will stand out",
                       "we'd especially love to talk if you have experience in"),
     "certifications": ("certifications", "certificates"),
@@ -144,6 +149,7 @@ def _section_header(line):
     line = re.sub(r"^\s*\d+[.)]\s*", "", line)
     cleaned = re.sub(r"^[\s#>*\u2022\-]+|[\s:?!\uff1a]+$", "", line).casefold()
     cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = cleaned.rstrip(' :-')
     cleaned = re.sub(r"\s*\((?:must[- ]?haves?|requirements?|required)\)\s*$", "", cleaned)
     if re.fullmatch(r"\(?preferred\)?|strong plus|while (?:it'?s )?not required,? (?:it'?s )?an added plus if you also have", cleaned):
         return "nice_to_have"
@@ -628,11 +634,30 @@ _INLINE_JD_HEADING = re.compile(
          for alias in _SECTION_NAMES[section] if alias != "our stack"}, key=len, reverse=True)) +
     r")(?:\s*\((?:must[- ]?haves?|requirements?|required)\))?\s*:", re.I)
 
+# Some ATS feeds flatten heading boundaries into spaces. Restrict colonless
+# recovery to heading capitalization followed by a new capitalized clause;
+# lowercase prose such as "understand what you need" is not a boundary.
+_COLONLESS_JD_HEADING = re.compile(
+    r"(?<!\w)(" + "|".join(re.escape(label) for label in sorted({
+        rendered for section in ('requirements','nice_to_have','responsibilities','non_requirements')
+        for alias in _SECTION_NAMES[section]
+        if len(alias.split()) >= 2 or alias in ('requirements','qualifications','benefits','responsibilities')
+        for rendered in (alias.capitalize(),alias.upper(),
+                         alias.title().replace("'Ll","'ll").replace("'Re","'re"),
+                         alias.title().replace(' To ',' to ').replace(' And ',' and ')
+                         .replace(' Of ',' of ').replace(' From ',' from ')
+                         .replace("'Ll","'ll").replace("'Re","'re"))
+    }, key=len, reverse=True)) + r")(?=\s+[A-Z0-9])")
+
 
 def _requirement_clauses(line, section):
     """Separate flattened clauses without changing their source line numbers."""
     offset = 0
-    for heading in _INLINE_JD_HEADING.finditer(line):
+    # Merge recognized boundaries in source order; colon headings take precedence.
+    boundaries=list(_INLINE_JD_HEADING.finditer(line))
+    boundaries.extend(match for match in _COLONLESS_JD_HEADING.finditer(line)
+                      if not any(match.start()<old.end() and old.start()<match.end() for old in boundaries))
+    for heading in sorted(boundaries,key=lambda match:match.start()):
         yield from _sentence_clauses(line[offset:heading.start()], section)
         label = re.sub(r"\s*\((?:must[- ]?haves?|requirements?|required)\)\s*$", "",
                        heading.group(1).casefold())
@@ -653,7 +678,7 @@ def _sentence_clauses(text, section):
             offset = match.end()
         yield from _sentence_clauses(text[offset:], section)
         return
-    boundary = re.compile(r"[;!?]\s+|(?<=[a-z0-9+#)])\.\s+(?=[A-Z])|\s+-\s+(?=[A-Za-z])|\s+(?=Experience with\b)|\s+(?=You (?:have|are|must|should|can|will)\b)|,\s+(?=(?:but\s+)?(?:preferred|preferably|ideally|nice to have)\b)")
+    boundary = re.compile(r"[;!?]\s+|(?<=[a-zA-Z0-9+#)])\.\s+(?=[A-Z0-9])|\s+-\s+(?=[A-Za-z])|\s+(?=Experience with\b)|\s+(?=You (?:have|are|must|should|can|will)\b)|,\s+(?=(?:but\s+)?(?:preferred|preferably|ideally|nice to have)\b)")
     offset = 0
     for match in boundary.finditer(text):
         if match.group().startswith(".") and re.search(r"\b(?:e\.g|i\.e|etc)$", text[max(0, match.start() - 8):match.start()], re.I):
@@ -672,8 +697,6 @@ def extract_jd_requirements(text, *, job_title=""):
         raise ValueError("Job title must be bounded text")
     requirements = []
     for section in split_sections(text):
-        if section["name"] == "non_requirements":
-            continue
         clauses = ((offset, content, name)
                    for offset, line in enumerate(section["text"].splitlines())
                    for content, name in _requirement_clauses(line, section["name"]))
