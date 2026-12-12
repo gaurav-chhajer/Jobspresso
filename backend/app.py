@@ -249,7 +249,7 @@ def create_app(database_path=None, upload_dir=None):
             response.headers["Content-Security-Policy"] += (
                 f"; script-src 'nonce-{g.script_nonce}'; script-src-attr 'none'"
             )
-        if request.endpoint in ('workflow_monitor_page', 'jobs', 'settings_page', 'admin.reach_out'):
+        if request.endpoint in ('workflow_monitor_page', 'jobs', 'jobs_relevance', 'settings_page', 'admin.reach_out'):
             response.headers['Content-Security-Policy'] += "; connect-src 'self'"
         if "timing_start" in g and g.get("user"):
             mark_time("finish")
@@ -448,6 +448,22 @@ def create_app(database_path=None, upload_dir=None):
             from backend.reach_out import decorate_matches
             decorate_matches(connection(), data['matches'] + ([data['selected']] if data['selected'] else []))
         return render("jobs", data)
+
+    @application.get('/jobs/relevance')
+    def jobs_relevance():
+        from backend import job_relevance
+        data = context()
+        data['active'] = 'jobs'
+        data['relevance'] = job_relevance.snapshot(connection(), g.user)
+        return render('job_relevance', data)
+
+    @application.get('/jobs/relevance/status')
+    def relevance_status():
+        from backend import job_relevance
+        state = job_relevance.snapshot(connection(), g.user)
+        response = jsonify(html=render_template('_relevance_results.html', relevance=state), status=state['status'])
+        response.headers['Cache-Control'] = 'no-store'
+        return response
 
     def resume_draft_page(job, improved_resume, message, status=200):
         data = context()

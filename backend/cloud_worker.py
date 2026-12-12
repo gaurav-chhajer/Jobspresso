@@ -952,4 +952,6 @@ def register_routes(application, connection, database):
     catalog_ingestion.register_routes(routes, connection, database)
     from backend import contact_queue
     contact_queue.register_routes(routes, connection)
+    from backend import job_relevance
+    job_relevance.register_worker(routes, connection)
     application.register_blueprint(routes)

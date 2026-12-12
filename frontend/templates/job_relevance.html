@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Relevance · Jobspresso{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/job-relevance.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/job-relevance.js') }}"></script>{% endblock %}
+{% block content %}
+<div class="top2 relevance-heading"><div><h1>Relevance</h1><p class="sub">Your eligible roles, ranked against your saved resume.</p></div><a class="btn relevance-control" href="{{ url_for('settings_page') }}#companies">Choose companies</a></div>
+<nav class="actions" aria-label="Result view"><a class="btn relevance-control" href="{{ url_for('jobs') }}">Job matches</a><a class="btn relevance-control" href="{{ url_for('jobs_relevance') }}" aria-current="page">Relevance</a></nav>
+<p class="sub">The closest 10 roles receive a deeper review. Relevance helps order your reading; review the posting's requirements before applying.</p>
+<section id="relevance-results" data-status-url="{{ url_for('relevance_status') }}" aria-label="Relevant jobs">{% include '_relevance_results.html' %}</section>
+<p id="relevance-error" role="status"></p><button class="btn relevance-control" type="button" id="relevance-refresh">Refresh results</button>
+{% endblock %}

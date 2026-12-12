@@ -1944,3 +1944,42 @@ verification and employer records are stored as evidence, not represented as fet
 public quotations. Empty category tabs and provider badges are hidden. The feature
 remains restricted to internal admin evaluation; public redistribution is not
 included in Prospeo's standard license.
+
+### Resume relevance shortlist
+
+Jobs → Relevance shows cached MiniLM matches immediately and updates progress
+while the separate PC worker indexes eligible postings and reviews the top ten
+with the trained Qwen3-Reranker-0.6B adapter. The shortlist uses current resume,
+preferences, company subscriptions and account eligibility. Qwen orders only
+those ten; remaining initial matches follow them. This is a reading order,
+not a hiring probability or a replacement for the existing fit scores/digests.
+No model inference runs in a web request and no training runs on resume updates.
+
+Migration `074_job_relevance.sql` is additive. Back up the target database before
+applying migrations with `.\.venv\Scripts\python.exe -B -m backend.migrate`.
+The offline export uses the existing experiment environment (PEFT is not added
+to application dependencies):
+`.\.venv-model-comparison\Scripts\python.exe -B -m scripts.export_relevance_model`.
+It creates a new `data/models/qwen-small-relevance-v3` directory, checks the
+approved adapter checksum, every saved tensor, and merged/reloaded prediction
+parity in both the exporter and a fresh process, and refuses
+to overwrite an existing export. The application environment loads only local
+safetensors and verifies the export manifest. Float32, four CPU threads, the
+original yes/no prompt and a 3,072-token head/tail budget preserve the selected
+comparison configuration; long documents are explicitly bounded that way.
+
+After deployment/migration approval, run one explicit background cycle with
+`.\.venv\Scripts\python.exe -B -m scripts.run_relevance_worker`.
+It uses the existing private HTTPS origin and worker bearer key, indexes at
+most 1,000 missing pairs per cycle and reranks at most ten jobs per user within
+a one-hour cycle budget. Run another cycle explicitly to continue a large
+initial index. It does not fetch new feeds or send emails. Description preparation
+may use the existing public posting reader. Nothing is scheduled automatically.
+Completed pairs are cached by user, current inputs and model version; stale
+or ineligible work is rejected. Each saved pair updates progress, and interrupted
+ownership becomes reclaimable after ten minutes. Failed inference stops that
+input snapshot for inspection; change inputs or deliberately reset its isolated
+task after diagnosis before trying again. No automatic provider retries occur.
+
+Offline checks:
+`.\.venv\Scripts\python.exe -B -m unittest tests.test_job_relevance tests.relevance_browser_checks`.
