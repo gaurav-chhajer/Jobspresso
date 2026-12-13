@@ -1,0 +1,2 @@
+# Local credential bootstrap and its CI tests; not a hosted runtime dependency.
+PyNaCl==1.6.2

@@ -17,7 +17,8 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Full tests plus a bounded, streamed database/Drive transfer and activation.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -27,14 +28,31 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install project dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt -r requirements-setup.txt
       - name: Run offline tests
         run: python -B -m unittest discover -s tests
-      - name: Upload verified release and reload
+      - name: Deploy tested commit with verified Google Drive migration backup
+        id: deploy
         env:
           PYTHONANYWHERE_API_TOKEN: ${{ secrets.PYTHONANYWHERE_API_TOKEN }}
+          PYTHONANYWHERE_CONSOLE_ID: ${{ vars.PYTHONANYWHERE_CONSOLE_ID }}
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
+          GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
+          GOOGLE_DRIVE_BACKUP_FOLDER_ID: 1hEjfbohN59bQ0NJcC87VV_CSC0P6hmTK
           DEPLOY_SHA: ${{ github.sha }}
-        run: python -B -m scripts.deploy_pythonanywhere_api --sha "$DEPLOY_SHA"
+        run: python -B -m scripts.deploy_pythonanywhere_api --sha "$DEPLOY_SHA" --drive-backup
+      - name: Restore app after cancelled deployment maintenance
+        if: ${{ always() && steps.deploy.outcome == 'cancelled' }}
+        env:
+          PYTHONANYWHERE_API_TOKEN: ${{ secrets.PYTHONANYWHERE_API_TOKEN }}
+          PYTHONANYWHERE_CONSOLE_ID: ${{ vars.PYTHONANYWHERE_CONSOLE_ID }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: python -B -m scripts.deploy_pythonanywhere_api --sha "$DEPLOY_SHA" --cancel-drive-deployment
+      - name: Record verified deployment
+        run: |
+          echo "Deployed tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pending migrations require a verified private Google Drive backup." >> "$GITHUB_STEP_SUMMARY"
       - name: Inspect hosted storage after deployment failure
         if: failure()
         env:

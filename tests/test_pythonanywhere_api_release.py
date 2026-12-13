@@ -1,12 +1,14 @@
 """Offline checks for console-free hosted release activation."""
 
 import hashlib
-from io import BytesIO
+from contextlib import closing
+from io import BytesIO, StringIO
 import json
 import os
 import sqlite3
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import tempfile
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 import zipfile
@@ -14,6 +16,7 @@ import zipfile
 from scripts import deploy_pythonanywhere_api as api
 from scripts import deploy_pythonanywhere as migration
 from scripts import hosted_release as release
+from scripts import drive_backup
 
 SHA = 'a' * 40
 RUN = 'b' * 32
@@ -445,6 +448,225 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(applied, ['013.sql'])
         self.assertEqual(command.call_args.kwargs['cwd'], runtime_root)
         self.assertEqual(command.call_args.args[0][0], str(Path('tests/venv/python')))
+
+
+class OffhostBackupTests(unittest.TestCase):
+    def fixture(self, root):
+        data = root / 'data'
+        data.mkdir()
+        database = data / 'jobs.db'
+        with closing(sqlite3.connect(database)) as conn:
+            conn.execute('CREATE TABLE schema_migrations(name TEXT, checksum TEXT)')
+        candidate = root / '.releases' / SHA
+        (candidate / 'backend').mkdir(parents=True)
+        (candidate / 'backend/migrate.py').write_text(
+            "def apply_migrations(conn):\n"
+            "    with conn:\n"
+            "        conn.execute('BEGIN IMMEDIATE')\n"
+            "        conn.execute('CREATE TABLE added(id INTEGER)')\n", encoding='utf-8')
+        request = dict(sha=SHA, run_id=RUN, archive_sha256='c' * 64)
+        return data, database, candidate, request
+
+    def test_console_requires_exact_snapshot_and_drive_file_receipt(self):
+        expected = dict(run_id=RUN, verified=True, sha=SHA, bytes=8192, sha256='c' * 64)
+        for mutation in (dict(sha='d' * 40), dict(verified=False), dict(drive_file_id='bad'), dict(bytes=1)):
+            with self.subTest(mutation=mutation):
+                stream = StringIO(json.dumps({**expected, 'drive_file_id': 'drive_file_123', **mutation}) + '\n')
+                with patch.object(release.sys, 'stdin', stream), \
+                        patch.object(release.select, 'select', return_value=([stream], [], [])):
+                    with self.assertRaises(ValueError):
+                        release._console_message(expected, time.monotonic() + 10, drive_backup=True)
+        stream = StringIO(json.dumps(dict(expected, drive_file_id='drive_file_123')) + '\n')
+        with patch.object(release.sys, 'stdin', stream), \
+                patch.object(release.select, 'select', return_value=([stream], [], [])):
+            self.assertEqual(release._console_message(expected, time.monotonic() + 10, True), 'drive_file_123')
+
+    def test_missing_console_receipt_expires(self):
+        with self.assertRaises(TimeoutError):
+            release._console_message({}, time.monotonic() - 1)
+
+    def test_migration_holds_real_sqlite_lock_until_drive_acknowledgement(self):
+        with tempfile.TemporaryDirectory(dir='tests') as folder:
+            root = Path(folder).resolve()
+            data, database, candidate, request = self.fixture(root)
+            helper = MagicMock()
+            helper.pending_migrations.side_effect = [[Path('001.sql')], []]
+            def acknowledge(expected, deadline, drive_backup=False):
+                self.assertTrue(drive_backup)
+                self.assertEqual(expected['sha256'], hashlib.sha256(database.read_bytes()).hexdigest())
+                competitor = sqlite3.connect(database, timeout=0)
+                try:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        competitor.execute('BEGIN IMMEDIATE')
+                finally:
+                    competitor.close()
+                return 'drive_file_123'
+            with patch.object(release, 'DATA', data), patch.object(release, '_migration_module', return_value=helper), \
+                    patch.object(release, '_console_message', side_effect=acknowledge):
+                receipt = release._drive_migrations(candidate, request, data / 'status.json', time.monotonic() + 10)
+            self.assertEqual(receipt['drive_file_id'], 'drive_file_123')
+            with closing(sqlite3.connect(database, timeout=0)) as conn:
+                self.assertIsNotNone(conn.execute("SELECT name FROM sqlite_master WHERE name='added'").fetchone())
+                conn.execute('BEGIN IMMEDIATE')
+
+    def test_failed_drive_acknowledgement_never_runs_migration_and_closes_lock(self):
+        with tempfile.TemporaryDirectory(dir='tests') as folder:
+            data, database, candidate, request = self.fixture(Path(folder).resolve())
+            helper = MagicMock()
+            helper.pending_migrations.return_value = [Path('001.sql')]
+            with patch.object(release, 'DATA', data), patch.object(release, '_migration_module', return_value=helper), \
+                    patch.object(release, '_console_message', side_effect=ValueError('wrong receipt')):
+                with self.assertRaises(ValueError):
+                    release._drive_migrations(candidate, request, data / 'status.json', time.monotonic() + 10)
+            with closing(sqlite3.connect(database, timeout=0)) as conn:
+                self.assertIsNone(conn.execute("SELECT name FROM sqlite_master WHERE name='added'").fetchone())
+                conn.execute('BEGIN IMMEDIATE')
+
+    def test_no_pending_migration_never_requests_database_backup(self):
+        helper = MagicMock()
+        helper.pending_migrations.return_value = []
+        with patch.object(release, '_migration_module', return_value=helper), \
+                patch.object(release.sqlite3, 'connect') as connect:
+            self.assertEqual(release._drive_migrations(Path('candidate'), {}, Path('status'), 1), {})
+        connect.assert_not_called()
+
+    def test_runner_rejects_short_corrupt_and_changed_snapshots(self):
+        for kind in ('short', 'large', 'checksum', 'corrupt'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(dir='tests') as folder:
+                root = Path(folder)
+                source = root / 'source.db'
+                with closing(sqlite3.connect(source)) as conn:
+                    conn.execute('CREATE TABLE schema_migrations(name TEXT)')
+                content = source.read_bytes()
+                proof = dict(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+                if kind == 'short':
+                    content = content[:-1]
+                elif kind == 'large':
+                    content += b'x'
+                elif kind == 'checksum':
+                    proof['sha256'] = '0' * 64
+                else:
+                    content = b'x' * len(content)
+                    proof['sha256'] = hashlib.sha256(content).hexdigest()
+                result = MagicMock()
+                result.iter_content.return_value = [content]
+                with self.assertRaises((ValueError, sqlite3.Error)):
+                    api._save_ci_backup(result, root / 'backup.db', proof, time.monotonic() + 10)
+
+
+class DriveDeploymentTests(unittest.TestCase):
+    def run_deployment(self, root, *, backup=True, drive_failure=False):
+        (root / 'scripts').mkdir()
+        (root / 'scripts/hosted_release.py').write_bytes(b'tested loader')
+        (root / 'wsgi.py').write_bytes(b'tested entry')
+        (root / 'requirements.txt').write_bytes(b'existing dependencies')
+        source = root / 'source.db'
+        with closing(sqlite3.connect(source)) as conn:
+            conn.execute('CREATE TABLE schema_migrations(name TEXT)')
+        content = source.read_bytes()
+        proof = dict(sha=SHA, run_id=RUN, bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+        stages = [dict(stage='upload_ready', sha=SHA, run_id=RUN)]
+        if backup:
+            stages.append(dict(stage='backup_ready', **proof))
+        ready = dict(stage='ready_to_activate', sha=SHA, run_id=RUN)
+        if backup:
+            ready.update(drive_file_id='drive_file_123', backup_sha256=proof['sha256'], backup_bytes=proof['bytes'])
+        stages.append(ready)
+        activated = False
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.headers = {}
+        def call(method, url, **kwargs):
+            nonlocal activated
+            if method == 'POST':
+                if url.endswith('/reload/'):
+                    activated = True
+                return ApiTests().response(200)
+            if url.endswith('/requirements.txt'):
+                value = b'existing dependencies'
+            elif url.endswith('/active-release.json'):
+                value = json.dumps({'sha': SHA if activated else 'c' * 40}).encode()
+            elif '/deployment-offhost-' in url:
+                value = json.dumps(stages.pop(0)).encode()
+            elif url.endswith('/jobs.db'):
+                value = content
+            elif url.endswith('/deployment-status.json'):
+                value = json.dumps(dict(sha=SHA, run_id=RUN, success=True)).encode()
+            else:
+                value = b'old tested entry'
+            return ApiTests().response(content=value)
+        session.request.side_effect = call
+        drive = MagicMock()
+        drive.__enter__.return_value = drive
+        drive.upload.return_value = 'drive_file_123'
+        if drive_failure:
+            drive.upload.side_effect = ValueError('Drive verification rejected')
+        settings = dict(GITHUB_ACTIONS='true', GITHUB_SHA=SHA, GITHUB_REF='refs/heads/main',
+                        PYTHONANYWHERE_API_TOKEN='fake-hosting-token', PYTHONANYWHERE_CONSOLE_ID='123')
+        with patch.dict(os.environ, settings), patch.object(api, 'ROOT', root), \
+                patch.object(api.legacy, 'ROOT', PurePosixPath('/home/test/StudentConnect')), \
+                patch.object(api.legacy, 'STATUS', PurePosixPath('/home/test/StudentConnect/data/deployment-status.json')), \
+                patch.object(api, 'release_archive', return_value=b'tested archive'), \
+                patch.object(api.requests, 'Session', return_value=session), \
+                patch.object(api.uuid, 'uuid4') as uuid, patch.object(api.time, 'sleep'), \
+                patch.object(drive_backup, 'DriveBackup', return_value=drive):
+            uuid.return_value.hex = RUN
+            if drive_failure:
+                with self.assertRaisesRegex(ValueError, 'Drive verification rejected'):
+                    api.deploy_drive(SHA)
+            else:
+                self.assertEqual(api.deploy_drive(SHA), 0)
+        return session, drive
+
+    def test_verified_drive_copy_gates_migration_ack_and_activation(self):
+        with tempfile.TemporaryDirectory(dir='tests') as folder:
+            session, drive = self.run_deployment(Path(folder).resolve())
+        drive.upload.assert_called_once()
+        calls = session.request.call_args_list
+        acks = [json.loads(call.kwargs['data']['input']) for call in calls
+                if call.args[0] == 'POST' and '/send_input/' in call.args[1]
+                and call.kwargs['data']['input'].startswith('{')]
+        self.assertEqual(len(acks), 2)
+        self.assertEqual(acks[1]['drive_file_id'], 'drive_file_123')
+        self.assertTrue(acks[1]['verified'])
+        self.assertEqual(len([call for call in calls if call.args[1].endswith('/reload/')]), 1)
+
+    def test_backup_failure_restores_app_without_publishing_activation_request(self):
+        with tempfile.TemporaryDirectory(dir='tests') as folder:
+            session, _ = self.run_deployment(Path(folder).resolve(), drive_failure=True)
+        calls = session.request.call_args_list
+        self.assertFalse(any(call.args[1].endswith('/deploy-request.json') for call in calls))
+        self.assertTrue(any(call.kwargs.get('data', {}).get('input') == '\x03' for call in calls))
+        self.assertEqual(len([call for call in calls if call.args[1].endswith('/enable/')]), 1)
+
+    def test_code_only_deployment_does_not_download_or_upload_database(self):
+        with tempfile.TemporaryDirectory(dir='tests') as folder:
+            session, drive = self.run_deployment(Path(folder).resolve(), backup=False)
+        drive.upload.assert_not_called()
+        self.assertFalse(any(call.args[1].endswith('/jobs.db') for call in session.request.call_args_list))
+
+    def test_local_fork_or_wrong_commit_cannot_start_deployment(self):
+        base = dict(GITHUB_ACTIONS='true', GITHUB_SHA=SHA, GITHUB_REF='refs/heads/main')
+        for mutation in (dict(GITHUB_ACTIONS='false'), dict(GITHUB_SHA='d' * 40),
+                         dict(GITHUB_REF='refs/pull/1/merge')):
+            with patch.dict(os.environ, dict(base, **mutation)), \
+                    patch.object(api, 'release_archive') as archive, self.assertRaises(ValueError):
+                api.deploy_drive(SHA)
+            archive.assert_not_called()
+
+    def test_cancellation_restores_app_even_if_console_interrupt_fails(self):
+        settings = dict(GITHUB_ACTIONS='true', GITHUB_SHA=SHA, GITHUB_REF='refs/heads/main',
+                        PYTHONANYWHERE_API_TOKEN='fake-token', PYTHONANYWHERE_CONSOLE_ID='123')
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.post.side_effect = [api.requests.ConnectionError('private-context'), ApiTests().response(200)]
+        with patch.dict(os.environ, settings), patch.object(api.requests, 'Session', return_value=session), \
+                self.assertLogs(api.logger, level='ERROR') as logs:
+            with self.assertRaises(api.legacy.RemoteDeploymentError):
+                api.cancel_drive_deployment(SHA)
+        self.assertEqual(session.post.call_count, 2)
+        self.assertTrue(session.post.call_args.args[0].endswith('/enable/'))
+        self.assertNotIn('private-context', '\n'.join(logs.output))
 
 
 if __name__ == '__main__':

@@ -681,7 +681,7 @@ def _sentence_clauses(text, section):
     boundary = re.compile(r"[;!?]\s+|(?<=[a-zA-Z0-9+#)])\.\s+(?=[A-Z0-9])|\s+-\s+(?=[A-Za-z])|\s+(?=Experience with\b)|\s+(?=You (?:have|are|must|should|can|will)\b)|,\s+(?=(?:but\s+)?(?:preferred|preferably|ideally|nice to have)\b)")
     offset = 0
     for match in boundary.finditer(text):
-        if match.group().startswith(".") and re.search(r"\b(?:e\.g|i\.e|etc)$", text[max(0, match.start() - 8):match.start()], re.I):
+        if match.group().startswith(".") and re.search(r"\b(?:e\.g|i\.e|etc|b\.s)$", text[max(0, match.start() - 8):match.start()], re.I):
             continue
         content = text[offset:match.start()]
         if content.strip():

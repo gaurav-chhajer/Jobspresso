@@ -1139,14 +1139,36 @@ Official setup: [Flask WSGI](https://help.pythonanywhere.com/pages/Flask/) and
 
 ## Automatic PythonAnywhere deployment from main
 
-The deployment workflow tests the exact commit, uploads a bounded release archive
-through the [PythonAnywhere Files API](https://help.pythonanywhere.com/pages/API/),
-and reloads the web app. It does not use a Bash console. On reload, the root WSGI
-loader verifies the archive, extracts it into `.releases/<commit>`, links the
-existing private `data/` and `.env`, takes the pipeline lock, backs up the SQLite
-database before pending migrations, checks application startup in a separate
-process, and then records the active revision. The previous release remains on
-disk and is served if extraction, migration, or the isolated startup check fails.
+Deploy only through **Actions > Deploy PythonAnywhere**, or by publishing a
+reviewed commit to `main`. The workflow tests the exact commit before deployment;
+the deployment CLI refuses to run outside GitHub Actions. Direct deployments
+from a developer PC are not the release process.
+
+The workflow uses the PythonAnywhere Files API and an existing private Bash
+console. It briefly disables the web app, takes the pipeline lock, reclaims
+obsolete code while preserving the active release, and extracts a checksum-verified
+archive. Shared `data/`, `.env`, existing backups and resumes are preserved.
+Before pending migrations, it holds an exclusive SQLite lock, downloads a
+consistent snapshot to the ephemeral Actions runner, verifies its size, SHA-256,
+SQLite integrity and migration history, and uploads it to the approved private
+Google Drive backup folder:
+`https://drive.google.com/drive/folders/1hEjfbohN59bQ0NJcC87VV_CSC0P6hmTK`.
+
+Drive's stored byte count, SHA-256, parent folder and non-trashed state must
+match before the runner acknowledges the backup through the console. The SQLite
+lock remains held from snapshot creation through migration, so a stale backup
+cannot authorize a newer database. Public or domain-wide destination-folder
+permissions are rejected. Backups are never published as GitHub artifacts or
+committed to the repository; the runner copy is temporary. Existing Drive backups
+are retained, never replaced or deleted. Google OAuth credentials remain in GitHub
+Actions secrets and are never copied to PythonAnywhere.
+
+After migrations and isolated startup checks pass, the console removes only the
+verified temporary release ZIP to make room for activation metadata. The runner
+publishes the exact commit/run request, re-enables and reloads the app, and requires
+a successful matching deployment status and active revision. The current active
+code remains available for rollback if preparation fails. Backups are required
+only when migrations are pending; ordinary code releases do not copy the database.
 If hosting disk quota is exhausted, reclaim only explicitly approved archived
 code before retrying. A partial `.releases/<commit>.staging` directory is retained
 for inspection and blocks reuse of that commit's extraction directory. Preserve
@@ -1158,14 +1180,56 @@ in `/home/GauravChhajer/StudentConnect`.
 The migration and startup checks run with that checkout's `.venv/bin/python`,
 because the WSGI process itself runs under uWSGI.
 
-Keep `PYTHONANYWHERE_API_TOKEN` in GitHub Actions secrets. The existing PythonAnywhere
-web app must continue to import `from wsgi import application` from that project
+Configure these repository **Actions secrets** before enabling the deployment:
+
+- `PYTHONANYWHERE_API_TOKEN`: the existing hosting API credential.
+- `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, and
+  `GOOGLE_DRIVE_REFRESH_TOKEN`: a user-authorized Google OAuth application with
+  Drive API access to the approved folder. These are automation credentials;
+  connecting Google Drive to ChatGPT does not configure Actions authentication.
+
+Set the repository **Actions variable** `PYTHONANYWHERE_CONSOLE_ID` to the existing
+running deployment Bash console (currently `49305085`). The folder ID is pinned
+to the user-approved destination in the workflow. For this single-account backup,
+use Google's Personal mode onboarding at
+`https://console.cloud.google.com/auth/overview/personal`. It creates a separate
+owner-only project/client without external-app branding verification or the
+seven-day Testing-token expiry. Existing External projects cannot be converted
+to Personal mode. A verified, published External OAuth application is also
+supported. Prefer a `drive.file` grant
+with the destination folder explicitly authorized for that application; broader
+Drive access is not required by the upload protocol. A service account cannot own
+files in personal My Drive; use user OAuth for personal Drive. Folder links alone
+do not grant the runner access. No API call changes folder sharing.
+
+For the selected-folder bootstrap, open Personal mode onboarding, select Desktop
+app, and download the new client's JSON to your computer without committing it.
+Enable Drive API and Picker API in that new project. The helper requests only
+`drive.file`; use the same Google account that created the Personal-mode client.
+Create a short-lived fine-grained GitHub token limited to this repository with
+Secrets and Variables read/write permissions.
+
+Install the setup-only dependency with the repository-local Python:
+`python -m pip install -r requirements-setup.txt`. Then run
+`python -B -m scripts.setup_drive_backup` from the release checkout. Open the
+printed loopback URL on this computer. Select the client JSON and enter the GitHub
+token only in the local password field. Google opens its own consent and Picker
+flow, restricted to the approved folder. The helper checks OAuth state, PKCE,
+scope, exact selected folder, write access and non-public sharing before offering
+a separate Save confirmation. The three credentials are encrypted with GitHub's
+repository public key and sent directly to Actions Secrets; they are never
+printed, saved as local credential files or sent through chat. An existing
+different console variable is not overwritten. The helper binds only to
+`127.0.0.1`, validates Host/Origin/session/CSRF, omits URL logging and expires after
+20 minutes. Setup dependencies are installed in CI for these tests, not on the
+PythonAnywhere web app. No source commit or deployment occurs during bootstrap.
+
+The existing PythonAnywhere web app must continue to import `from wsgi import application` from that project
 directory, and its virtual environment must already contain `requirements.txt`.
 The workflow compares the hosted requirements file with the tested commit and stops
 if they differ; dependency installation still requires a separate reviewed step.
-Push to `main` or run **Actions > Deploy PythonAnywhere > Run workflow**. No console
-ID or console opening is needed. The first API deployment uploads the loader and
-WSGI entry point before reloading, so the old checkout need not be pulled manually.
+The workflow uploads the tested loader and WSGI entry point after preserving
+their previous contents, so the old checkout need not be pulled manually.
 
 The workflow shares the scheduled worker concurrency group. It waits up to four
 minutes for `data/deployment-status.json` to report the exact run and commit. A
@@ -1173,10 +1237,14 @@ failed upload or rejected reload stops without retrying mutations. If the reload
 response is lost to a network error, the runner checks status within that same
 four-minute window without resending the reload. Only a successful status for
 the exact run and commit confirms activation; stale, missing, or failed status
-cannot produce success. Backups have a 120-second copy budget within a 180-second
-migration window; an approximately 80 MiB hosted backup was measured completing
-near 91 seconds. Backup integrity checks and retention of the previous release
-still gate activation. Safe exception and cause types distinguish connection
+cannot produce success. Off-host preparation has a 15-minute hosted deadline;
+the runner allows 850 seconds for preparation and four minutes for activation.
+The workflow has a 30-minute job budget including its full test suite. Transfer
+and API failures stop without automatically retrying mutations. Cleanup interrupts
+the waiting console and restores the web app when preparation fails; if hosting
+cannot acknowledge recovery, inspect and restore the app in its dashboard before
+retrying. Backup integrity checks and retention of the previous release still
+gate activation. Safe exception and cause types distinguish connection
 failures from timeouts without exposing private error text. Check the status file,
 the website, and the PythonAnywhere error log before retrying an unresolved timeout. Releases
 are retained for rollback and use the free account's disk allowance; remove old

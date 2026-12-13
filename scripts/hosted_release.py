@@ -1,6 +1,6 @@
 """Load a verified PythonAnywhere web release without a live console."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import importlib.util
 import json
@@ -8,6 +8,7 @@ import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -194,6 +195,114 @@ def _migration_module(release):
     return module
 
 
+def _backup_digest(path, deadline):
+    checksum = hashlib.sha256()
+    with path.open('rb') as source:
+        while block := source.read(1024 * 1024):
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Off-host backup deadline expired')
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
+def _console_message(expected, deadline, drive_backup=False):
+    while time.monotonic() < deadline:
+        readable, _, _ = select.select([sys.stdin], [], [], 1)
+        if not readable:
+            continue
+        line = sys.stdin.readline(4097)
+        if len(line) > 4096 or not line.endswith('\n'):
+            raise ValueError('Invalid deployment acknowledgement')
+        value = json.loads(line)
+        if not isinstance(value, dict):
+            raise ValueError('Invalid deployment acknowledgement')
+        drive_id = value.pop('drive_file_id', None) if drive_backup else None
+        if value != expected or (drive_backup and (not isinstance(drive_id, str)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{10,200}', drive_id))):
+            raise ValueError('Deployment acknowledgement does not match this snapshot')
+        return drive_id
+    raise TimeoutError('Off-host backup acknowledgement expired')
+
+
+def _drive_migrations(release, request, status, deadline):
+    database = DATA / 'jobs.db'
+    helper = _migration_module(release)
+    if not helper.pending_migrations(database, release / 'backend/migrations'):
+        return {}
+    path = release / 'backend/migrate.py'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Verified migration source is missing')
+    spec = importlib.util.spec_from_file_location('_drive_verified_migrations', path)
+    if spec is None or spec.loader is None:
+        raise ValueError('Verified migration source cannot be loaded')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=rw', uri=True, timeout=5)) as conn:
+        if conn.execute('PRAGMA journal_mode').fetchone()[0].lower() != 'delete':
+            raise ValueError('Off-host backup requires DELETE journal mode')
+        conn.execute('PRAGMA foreign_keys=ON')
+        conn.execute('PRAGMA locking_mode=EXCLUSIVE')
+        conn.execute('BEGIN EXCLUSIVE')
+        conn.commit()
+        # Exclusive mode retains the lock after commit and through migration.
+        # Raw Files API downloads therefore contain a consistent database.
+        conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+        if conn.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+            raise ValueError('Hosted database integrity check failed')
+        proof = dict(run_id=request['run_id'], sha=request['sha'], bytes=database.stat().st_size,
+                     sha256=_backup_digest(database, deadline))
+        if not 0 < proof['bytes'] <= 1024**3:
+            raise ValueError('Hosted database exceeds the off-host backup limit')
+        _atomic_json(status, dict(stage='backup_ready', **proof))
+        drive_id = _console_message(dict(verified=True, **proof), deadline, drive_backup=True)
+        if _backup_digest(database, deadline) != proof['sha256']:
+            raise ValueError('Database changed before migration')
+        module.apply_migrations(conn)
+        if conn.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+            raise ValueError('Migrated database integrity check failed')
+    if helper.pending_migrations(database, release / 'backend/migrations'):
+        raise ValueError('Migration verification failed')
+    return dict(drive_file_id=drive_id, backup_sha256=proof['sha256'], backup_bytes=proof['bytes'])
+
+
+def prepare_drive_release(request, expected_active):
+    """Called only by the Actions deployment runner through its private console.
+
+    Database bytes stay on the hosting provider, the ephemeral runner and the
+    approved Drive folder. A verified Drive acknowledgement gates all migrations.
+    """
+    _metadata(request, request=True)
+    _metadata({'sha': expected_active})
+    status = DATA / ('deployment-offhost-' + request['run_id'] + '.json')
+    deadline = time.monotonic() + 900
+    stage = 'lock'
+    try:
+        with _pipeline_lock():
+            if _metadata(_json_file(ACTIVE)) != {'sha': expected_active}:
+                raise ValueError('Active release changed before preparation')
+            stage = 'cleanup'
+            if expected_active != request['sha']:
+                _release_cleanup(expected_active, request['sha'])
+            _atomic_json(status, dict(stage='upload_ready', **request))
+            _console_message(dict(stage='archive_uploaded', **request), deadline)
+            stage = 'extract'
+            release = _extract(request)
+            stage = 'migrations'
+            receipt = _drive_migrations(release, request, status, deadline)
+            stage = 'startup'
+            _preflight(release)
+            stage = 'archive_cleanup'
+            if ARCHIVE.is_symlink() or _backup_digest(ARCHIVE, deadline) != request['archive_sha256']:
+                raise ValueError('Temporary archive does not match the verified release')
+            ARCHIVE.unlink()
+            _atomic_json(status, dict(stage='ready_to_activate', **request, **receipt))
+    except (OSError, ValueError, RuntimeError, TypeError, ImportError, sqlite3.Error,
+            subprocess.SubprocessError, zipfile.BadZipFile) as error:
+        _atomic_json(status, dict(stage='failed', failed_stage=stage,
+                                 error_code=type(error).__name__, **request))
+        raise
+
+
 def application():
     active = _metadata(_json_file(ACTIVE)) if ACTIVE.exists() else None
     request = _metadata(_json_file(REQUEST), request=True) if REQUEST.exists() else None
@@ -252,6 +361,15 @@ def application():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 6 and sys.argv[1] == '--prepare-drive':
+        logging.basicConfig(level=logging.INFO)
+        try:
+            prepare_drive_release(dict(sha=sys.argv[2], archive_sha256=sys.argv[3], run_id=sys.argv[4]),
+                                  sys.argv[5])
+        except Exception as error:
+            logger.error('Actions release preparation failed (%s)', type(error).__name__)
+            raise SystemExit(1) from error
+        raise SystemExit(0)
     if len(sys.argv) != 3 or sys.argv[1] != '--preflight':
         raise SystemExit(2)
     release = Path(sys.argv[2])
