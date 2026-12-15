@@ -1,0 +1,35 @@
+{% extends 'admin_shell.html' %}
+{% from 'macros.html' import csrf %}
+{% block title %}MCP connections · Jobspresso Admin{% endblock %}
+{% block admin_content %}
+<h1>MCP connections</h1>
+<section class="card">
+  <h2>Your connection token</h2>
+  <p>Claude and Codex can use this connection to search active job listings.</p>
+  {% if mcp_token %}
+  <label class="field">Copy your token now. It appears only once.
+    <input readonly value="{{ mcp_token }}" autocomplete="off" spellcheck="false">
+  </label>
+  {% endif %}
+  <p>{{ 'You have an active token.' if mcp_active else 'You have no active token.' }}</p>
+  <form method="post" action="{{ url_for('admin.mcp_token_action') }}" class="page-form">
+    {{ csrf() }}
+    {% if mcp_active %}
+    <p class="sub">Replacing or revoking this token disconnects any clients using it.</p>
+    {% endif %}
+    <button class="btn" name="action" value="generate">{{ 'Replace token' if mcp_active else 'Generate token' }}</button>
+    {% if mcp_active %}<button class="btn ghost" name="action" value="revoke">Revoke token</button>{% endif %}
+  </form>
+</section>
+<section class="card">
+  <h2>Connect a client</h2>
+  <label class="field">MCP server URL<input readonly value="{{ mcp_url }}"></label>
+  <h3>Claude</h3>
+  <p>Add a custom connector using the server URL. Choose API key authentication, select Authorization Bearer, and paste your token.</p>
+  <h3>Codex</h3>
+  <p>Set <code>STUDENTCONNECT_MCP_TOKEN</code> in the environment that launches Codex. Add this entry to your Codex configuration and restart Codex.</p>
+  <pre>[mcp_servers.studentconnect]
+url = "{{ mcp_url }}"
+bearer_token_env_var = "STUDENTCONNECT_MCP_TOKEN"</pre>
+</section>
+{% endblock %}

@@ -115,6 +115,9 @@ def create_app(database_path=None, upload_dir=None):
         g.user, g.account = None, None
         if request.endpoint == 'static':
             return None
+        if request.endpoint == "mcp_endpoint":
+            # The protocol endpoint authenticates a bearer credential without using cookies.
+            return None
         if request.blueprint == "worker":
             if not cloud_worker.authenticate():
                 return {"error": "Worker authentication required"}, 401
@@ -861,6 +864,42 @@ def create_app(database_path=None, upload_dir=None):
     accounts.register_routes(application, connection, context, lambda: utc_now(), uploads)
     feedback.register_routes(application, connection, context, lambda: utc_now())
     scoring_feedback.register_routes(application, connection, lambda: utc_now())
+    @application.route("/mcp", methods=["GET", "POST", "DELETE"])
+    def mcp_endpoint():
+        if hosted and not request.is_secure:
+            return {"error": "HTTPS is required."}, 403
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        try:
+            digest = accounts.token_digest(token) if scheme.lower() == "bearer" else None
+        except ValueError:
+            digest = None
+        if digest is None or not connection().execute(
+            """SELECT 1 FROM admin_mcp_tokens t JOIN accounts a ON a.user_id=t.user_id
+               JOIN users u ON u.id=a.user_id
+               WHERE t.token_hash=? AND t.session_version=a.session_version
+                 AND a.is_admin=1 AND a.email_verified=1 AND u.active=1""",
+            (digest,),
+        ).fetchone():
+            return {"error": "An active administrator MCP token is required."}, 401, {"WWW-Authenticate": "Bearer"}
+        if request.method != "POST":
+            return "", 405, {"Allow": "POST"}
+        from backend import mcp_server
+
+        if request.content_length is not None and request.content_length > mcp_server.MAX_HTTP_BODY:
+            return {"error": "MCP request is too large."}, 413
+        body = request.stream.read(mcp_server.MAX_HTTP_BODY + 1)
+        if len(body) > mcp_server.MAX_HTTP_BODY:
+            return {"error": "MCP request is too large."}, 413
+        headers = {name: request.headers[name] for name in
+                   ("Accept", "Content-Type", "MCP-Protocol-Version", "Origin") if name in request.headers}
+        try:
+            response = mcp_server.handle_http(database, origin, request.method, headers, body)
+        except TimeoutError:
+            application.logger.warning("MCP protocol request timed out")
+            return {"error": "MCP request timed out."}, 504
+        return application.response_class(response.content, status=response.status_code,
+                                          content_type=response.headers.get("Content-Type"))
+
     admin.register_routes(application, connection, context, lambda: utc_now(), database, uploads)
     google_accounts.register_routes(application, connection, lambda: utc_now())
     cloud_worker.register_routes(application, connection, database)

@@ -32,6 +32,23 @@ def title_profile(titles=None):
 
 
 class CloudEndpointTests(unittest.TestCase):
+    def test_score_coverage_paginates_counts_and_requires_worker_authentication(self):
+        with self.conn:
+            self.conn.execute("UPDATE scores SET is_stale=0 WHERE job_id=1")
+        with patch.object(cloud_worker, "SCORE_COVERAGE_PAGE_SIZE", 1):
+            first = self.call("score-coverage")
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.json, {
+                "next": 1, "job_after": 1, "has_profile": True,
+                "counts": {"marked_current": 1, "marked_stale": 0, "missing": 0},
+            })
+            second = self.call("score-coverage?after=1&job_after=1")
+            self.assertEqual(second.json["counts"], {"marked_current": 0, "marked_stale": 1, "missing": 0})
+            last = self.call("score-coverage?after=1&job_after=2")
+            self.assertEqual(last.json["job_after"], 0)
+        self.assertEqual(self.call("score-coverage?after=1").json, {"next": None})
+        self.assertEqual(self.client.get("/internal/worker/score-coverage").status_code, 401)
+
     def test_scoring_contract_is_authenticated_and_matches_current_code(self):
         response = self.call('scoring-contract')
         self.assertEqual(response.status_code, 200)

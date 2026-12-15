@@ -48,6 +48,38 @@ and records the attempt before delivery, so uncertain reminders are not retried.
 The reminder is sent only once per email address and asks users to request a new
 sign-up code if the original code expired.
 
+## Local MCP job search
+
+The StudentConnect MCP server searches active listings in `data/jobs.db`. It
+returns title, company, location, and the application URL from the shared catalog.
+The SQLite connection is read-only. Search matches a literal phrase in the
+title, company, or location and returns up to 20 listings, newest first.
+
+Install the repo dependencies with
+`.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. Add this entry
+to your Codex MCP configuration, adjusting the two absolute paths for your checkout.
+
+```toml
+[mcp_servers.studentconnect]
+command = 'C:\path\to\StudentConnect\.venv\Scripts\python.exe'
+args = ["-B", "-m", "backend.mcp_server"]
+cwd = 'C:\path\to\StudentConnect'
+```
+
+Open a fresh Codex session and ask it to use StudentConnect's `search_jobs` tool
+to find listings matching `Python`. The existing local database must already be
+initialized and populated. Flask can be stopped while using the tool.
+
+## Hosted MCP connections
+
+After backing up the database and applying migration `075_admin_mcp_tokens.sql`
+with the normal migration command, open **Admin → MCP connections** on the
+configured HTTPS site. Generate a personal token and follow the instructions on
+that page for Claude or Codex. The endpoint is `/mcp` and accepts bearer
+authentication over Streamable HTTP. Each admin can have one active token.
+Replacement, revocation, and an account session reset invalidate the previous
+credential. Only the token hash is stored.
+
 ## Storage and migrations
 
 SQLite is retained for local use. Personal records are linked to `user_id`, while
