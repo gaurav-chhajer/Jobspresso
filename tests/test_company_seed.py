@@ -206,7 +206,10 @@ class CompanySeedTests(unittest.TestCase):
                 self.assertEqual(saved.execute('SELECT name FROM companies').fetchall(), [('Original',)])
                 self.assertNotIn('career_source', [row[1] for row in saved.execute('PRAGMA table_info(companies)')])
                 self.assertEqual(current.execute("SELECT id,name FROM companies WHERE board_slug='original'").fetchall(), [(1, 'Original')])
-                self.assertEqual(current.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0], 74)
+                migration_dir = Path(__file__).parents[1] / 'backend' / 'migrations'
+                expected = sorted(path.name for path in migration_dir.glob('*.sql'))
+                applied = [row[0] for row in current.execute('SELECT name FROM schema_migrations ORDER BY name')]
+                self.assertEqual(applied, expected)
 
     def test_source_extension_preserves_existing_source_and_constraints(self):
         import hashlib
