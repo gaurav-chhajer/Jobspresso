@@ -1,6 +1,7 @@
 """Offline integration coverage for the ZIP UI and administrative boundaries."""
 
 import os
+import re
 import sqlite3
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from backend import admin, accounts, pipeline_skeleton as pipeline, scoring_feedback, store, tracker_analytics
+from backend.app import create_app
 from backend.migrate import apply_migrations
 from tests import test_web_flows
 
@@ -15,6 +17,67 @@ NOW = datetime(2026, 11, 14, 8, tzinfo=timezone.utc)
 
 
 class AdminIntegrationTests(unittest.TestCase):
+    def test_mcp_token_lifecycle_and_protocol(self):
+        self.assertEqual(self.client.get('/admin/area/mcp').status_code, 200)
+        self.assertEqual(self.client.post('/admin/mcp/token', data={'action': 'generate'}).status_code, 403)
+        protocol = self.app.test_client()
+        self.assertEqual(protocol.post('/mcp', json={}).status_code, 401)
+        self.assertEqual(self.client.post('/mcp', json={}).status_code, 401)
+
+        def issue():
+            issued = self.post('/admin/mcp/token', {'action': 'generate'})
+            self.assertEqual(issued.status_code, 200)
+            self.assertEqual(issued.headers['Cache-Control'], 'no-store')
+            token = re.search(rb'value="([A-Za-z0-9_-]{43})" autocomplete="off" spellcheck="false"', issued.data)
+            self.assertIsNotNone(token)
+            return token.group(1).decode()
+
+        def call(token, method='tools/list', params=None, **headers):
+            return protocol.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}},
+                                 headers={'Accept': 'application/json, text/event-stream',
+                                          'Authorization': 'Bearer ' + token, **headers})
+
+        token = issue()
+        stored = self.conn.execute('SELECT token_hash FROM admin_mcp_tokens WHERE user_id=1').fetchone()[0]
+        self.assertTrue(stored == accounts.token_digest(token))
+        self.assertFalse(token.encode() in self.client.get('/admin/area/mcp').data)
+        initialized = call(token, 'initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
+                                                'clientInfo': {'name': 'test', 'version': '1'}})
+        self.assertEqual(initialized.status_code, 200)
+        self.assertEqual(call(token).json['result']['tools'][0]['name'], 'search_jobs')
+        result = call(token, 'tools/call', {'name': 'search_jobs', 'arguments': {'query': 'Alpha'}})
+        self.assertEqual(result.json['result']['structuredContent']['result'][0]['company'], 'Alpha')
+        self.assertEqual(call(token, Origin='https://other.example').status_code, 403)
+        self.assertEqual(protocol.post('/mcp', data=b'x' * 16385,
+                                       headers={'Authorization': 'Bearer ' + token}).status_code, 413)
+        replacement = issue()
+        self.assertEqual(call(token).status_code, 401)
+        self.assertEqual(call(replacement).status_code, 200)
+        self.assertEqual(self.post('/admin/mcp/token', {'action': 'revoke'}).status_code, 302)
+        self.assertEqual(call(replacement).status_code, 401)
+
+        revoked_on_demotion = issue()
+        with self.conn:
+            self.conn.execute('UPDATE accounts SET is_admin=0, session_version=1 WHERE user_id=1')
+        with self.client.session_transaction() as session:
+            session['session_version'] = 1
+        self.assertEqual(self.client.get('/admin/area/mcp').status_code, 403)
+        self.assertEqual(self.post('/admin/mcp/token', {'action': 'generate'}).status_code, 403)
+        self.assertEqual(call(revoked_on_demotion).status_code, 401)
+        with self.conn:
+            self.conn.execute('UPDATE accounts SET is_admin=1, session_version=2 WHERE user_id=1')
+        self.assertEqual(call(revoked_on_demotion).status_code, 401)
+
+    def test_hosted_mcp_requires_https(self):
+        with patch('backend.app.hosting.application_settings',
+                   return_value=('https://jobs.example.test', True, b'test-only-signing-key')):
+            app = create_app(self.database)
+        app.testing = True
+        client = app.test_client()
+        self.assertEqual(client.post('/mcp', base_url='http://jobs.example.test').status_code, 403)
+        self.assertEqual(client.post('/mcp', base_url='https://jobs.example.test').status_code, 401)
+        self.assertEqual(client.post('/mcp', base_url='https://other.example.test').status_code, 403)
+
     def test_ats_board_catalog_is_searchable_paginated_and_admin_only(self):
         self.conn.executemany('''INSERT INTO ats_board_catalog
             (platform,company_name,url,reported_live,reported_job_count,source_sha256,imported_at)

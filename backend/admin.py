@@ -11,12 +11,12 @@ from pathlib import Path
 import requests
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 
-from backend import accounts, career_sources, matching_tasks, pipeline_skeleton as pipeline, store
+from backend import accounts, career_sources, hosting, matching_tasks, pipeline_skeleton as pipeline, store
 
 PAGES = (('overview', 'Overview'), ('queue', 'Matching queue'), ('email', 'Email and delivery'),
          ('quotas', 'Quotas'), ('users', 'Users'), ('invites', 'Invitations'),
          ('companies', 'Companies'), ('boards', 'ATS board catalog'), ('jobs', 'Jobs'), ('quality', 'Score quality'),
-         ('audit', 'Audit log'), ('system', 'System'))
+         ('audit', 'Audit log'), ('system', 'System'), ('mcp', 'MCP connections'))
 IST = timezone(timedelta(hours=5, minutes=30))
 PAGE_SIZE = 30
 
@@ -131,11 +131,59 @@ def register_routes(app, connection, context, now, database, uploads):
     def destination(page):
         return redirect(url_for('admin.page', page=page))
 
+    def mcp_page(token=None):
+        active = connection().execute(
+            "SELECT 1 FROM admin_mcp_tokens WHERE user_id=? AND session_version=?",
+            (g.account['user_id'], g.account['session_version']),
+        ).fetchone() is not None
+        return render_template('admin_mcp.html', **context(), admin_page='mcp', admin_pages=PAGES,
+                               mcp_url=hosting.site_origin() + url_for('mcp_endpoint'),
+                               mcp_active=active, mcp_token=token)
+
+    @routes.post('/admin/mcp/token')
+    def mcp_token_action():
+        action = request.form.get('action')
+        if action not in ('generate', 'revoke'):
+            return 'Choose a token action.', 400
+        if current_app.config['SESSION_COOKIE_SECURE'] and not request.is_secure:
+            return 'HTTPS is required.', 403
+        conn = connection()
+        user_id = g.account['user_id']
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            account = conn.execute(
+                """SELECT a.session_version FROM accounts a JOIN users u ON u.id=a.user_id
+                   WHERE a.user_id=? AND a.session_version=? AND a.is_admin=1
+                     AND a.email_verified=1 AND u.active=1""",
+                (user_id, g.account['session_version']),
+            ).fetchone()
+            if account is None:
+                return 'Administrator access is required.', 403
+            stamp = now()
+            if action == 'revoke':
+                if conn.execute('DELETE FROM admin_mcp_tokens WHERE user_id=?', (user_id,)).rowcount:
+                    audit(conn, user_id, 'mcp_token_revoke', 'user', user_id, stamp)
+            else:
+                token = secrets.token_urlsafe(32)
+                conn.execute(
+                    """INSERT INTO admin_mcp_tokens(user_id,token_hash,session_version,created_at)
+                       VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                       token_hash=excluded.token_hash,session_version=excluded.session_version,
+                       created_at=excluded.created_at""",
+                    (user_id, accounts.token_digest(token), account['session_version'], stamp.isoformat()),
+                )
+                audit(conn, user_id, 'mcp_token_generate', 'user', user_id, stamp)
+        if action == 'revoke':
+            return destination('mcp')
+        return mcp_page(token)
+
     @routes.get('/admin')
     @routes.get('/admin/area/<page>')
     def page(page='overview'):
         if page not in dict(PAGES):
             return render_template('admin_denied.html', **dict(context(), message='Admin page not found.')), 404
+        if page == 'mcp':
+            return mcp_page()
         conn = connection()
         try:
             number = store.integer(request.args.get('p', '1'), 1, 1000000)
