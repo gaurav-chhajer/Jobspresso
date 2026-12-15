@@ -198,6 +198,21 @@ def register_routes(app, connection, context, now, database, uploads):
             data['catalog_states'] = conn.execute('''SELECT coalesce(i.state,'Pending'),count(*)
                 FROM ats_board_catalog b LEFT JOIN ats_board_ingestion i ON i.board_id=b.id
                 GROUP BY coalesce(i.state,'Pending') ORDER BY 1''').fetchall()
+            cutoff = int((stamp - timedelta(days=1)).timestamp())
+            section('Catalog fetch freshness', ('Last acknowledged fetch', 'Boards'), '''
+            SELECT CASE WHEN i.last_success_at IS NULL THEN 'No recorded success'
+                        WHEN CAST(strftime('%s',i.last_success_at) AS INTEGER) BETWEEN ? AND ?
+                            THEN 'Within 24 hours'
+                        WHEN CAST(strftime('%s',i.last_success_at) AS INTEGER) < ? THEN 'Overdue'
+                        ELSE 'Invalid or future timestamp' END, COUNT(*)
+            FROM ats_board_catalog a LEFT JOIN ats_board_ingestion i ON i.board_id=a.id
+            GROUP BY 1 ORDER BY 1
+            ''', (cutoff, int(stamp.timestamp()), cutoff))
+            section('Catalog errors by provider', ('Provider', 'Recorded error', 'Boards'), '''
+            SELECT a.platform,i.error_code,COUNT(*) FROM ats_board_catalog a
+            JOIN ats_board_ingestion i ON i.board_id=a.id WHERE i.error_code<>''
+            GROUP BY a.platform,i.error_code ORDER BY COUNT(*) DESC,a.platform,i.error_code
+            ''')
             pattern = store.like_pattern(query)
             section('Registered ATS boards', ('Company', 'Platform', 'Board URL', 'CSV live status',
                                               'CSV job count', 'Existing company ID', 'Fetch state',
