@@ -23,6 +23,26 @@ class RequirementCoverageSummaryTests(unittest.TestCase):
         self.assertNotIn(b'No gaps recorded',response.data)
         self.assertNotIn(b'<script>untrusted</script>',response.data)
 
+    def test_job_list_distinguishes_partial_requirements_from_skill_matches(self):
+        from tests.test_web_flows import WebFlowTests
+        fixture = WebFlowTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.seed_user()
+        value = dict(available=True, total=5, supported=[],
+                     partial=['Python experience', 'SQL experience', 'Machine learning experience'],
+                     no_evidence=['Degree', 'Leadership experience'], manual_review=[])
+        with patch('backend.store.requirement_coverage', return_value=value):
+            with fixture.client.get('/jobs?job=1&min_score=0') as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(b'<title>Jobs &middot; Jobspresso</title>', response.data)
+                self.assertIn(b'<p class="sub">Alpha &middot; Remote</p>', response.data)
+                self.assertIn(b'<strong>0 of 5</strong> requirements fully supported'
+                              b' &middot; <strong>3</strong> partially supported', response.data)
+                self.assertIn(b'<i class="part"></i>' * 3 + b'<i></i>' * 2, response.data)
+                self.assertIn(b'Resume skill matches and gaps</p><ul', response.data)
+                self.assertIn(b'<li class="ok">', response.data)
+
     def test_all_clause_statuses_contribute_to_denominator(self):
         rows=[dict(jd=text,status=status) for text,status in (
             ('Python','supported'),('Distributed systems','partial'),

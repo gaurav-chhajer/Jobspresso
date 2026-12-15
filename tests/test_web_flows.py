@@ -520,6 +520,17 @@ class WebFlowTests(unittest.TestCase):
             self.assertNotIn(b'data-role-step',page.data)
             self.assertNotIn(b'class="company-role" hidden',page.data)
 
+    def test_jobs_opens_stretch_roles_when_no_higher_tiers_match(self):
+        self.seed_user()
+        for job_id in (1, 2):
+            store_score(self.conn, job_id, 1, dict(fit_score=25, reasoning="Estimate",
+                        matched_skills=["Python"], missing_requirements=["SQL"]))
+        self.conn.commit()
+        with self.client.get('/jobs') as page:
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b'data-tier-section="stretch" open>', page.data)
+            self.assertEqual(page.data.count(b'data-job-row '), 2)
+
     def test_jobs_reference_tiers_preserve_alignment_estimate_semantics(self):
         self.seed_user()
         for score, tier, label in ((0, 'stretch', 'Stretch role'),

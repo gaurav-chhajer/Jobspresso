@@ -2,7 +2,7 @@
 .app .jl-viewbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 4px 0 14px; }
 .app .jl-count { margin: 0; font-size: 14px; }
 .app .jl-toggle { display: inline-flex; border: 1px solid var(--jp-line); border-radius: 10px; overflow: hidden; background: var(--jp-card); }
-.app .jl-toggle a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; font-weight: 600; font-size: 14px; color: var(--jp-ink); text-decoration: none; }
+.app .jl-toggle a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 0; font-weight: 600; font-size: 14px; color: var(--jp-ink); text-decoration: none; }
 .app .main .jl-toggle a { color: var(--jp-ink); }
 .app .jl-toggle a[aria-current="page"] { background: var(--jp-accent); color: var(--on, #fff); }
 .app .main .jl-toggle a[aria-current="page"] { color: var(--on, #fff); }
@@ -74,6 +74,7 @@
 .app .jr-bar i.part { background: var(--jp-accent); opacity: .6; }
 .app .jr-covt { font-size: 13px; color: var(--jp-mute); }
 .app .jr-covt strong { color: var(--jp-ink); }
+.app .jr-skill-label { margin: 0; }
 .app .jr-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .app .jr-chips li { padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--jp-soft); color: var(--jp-ink); }
 .app .jr-chips li.ok { background: var(--jp-okbg); color: var(--jp-ok); }
@@ -100,6 +101,7 @@
 .app .jl-viewbar { margin: 8px 0 12px; }
 
 .app .top2 { margin-bottom: 0; }
+.app .jobs-heading .sub { max-width: none; }
 
 /* left rail: views with counts, then companies */
 .app .jl-rail { --c: var(--jp-mute); grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
