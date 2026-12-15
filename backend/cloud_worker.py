@@ -28,6 +28,7 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_COMPANIES = 1000
 MAX_JOBS = 5000
 MAX_WORK_ITEMS = 5
+SCORE_COVERAGE_PAGE_SIZE = 1000
 MAX_RESCORE_ITEMS = 5000
 NON_SKILL_REQUIREMENTS = frozenset({
     "benefits", "code", "context", "hands", "how", "jobgether", "protocol",
@@ -170,6 +171,50 @@ def register_routes(application, connection, database):
     def scoring_contract():
         from backend.deterministic_scoring import worker_contract
         return worker_contract()
+
+    @routes.get("/score-coverage")
+    def score_coverage():
+        """Count eligible scores without returning resumes or job descriptions."""
+        after = store.integer(request.args.get("after", "0"), 0, 2147483647)
+        job_after = store.integer(request.args.get("job_after", "0"), 0, 2147483647)
+        conn = connection()
+        if job_after:
+            user = eligible_user(conn, after)
+            if user is None:
+                return {"error": "Audit account changed; restart the scan"}, 409
+        else:
+            user = conn.execute("""SELECT u.id,u.resume_text,u.preferences_json FROM users u
+                JOIN accounts a ON a.user_id=u.id WHERE u.id>? AND u.active=1
+                AND a.email_verified=1 AND trim(u.resume_text)<>'' ORDER BY u.id LIMIT 1""", (after,)).fetchone()
+        if user is None:
+            return {"next": None}
+        profile = role_titles.current(conn, user)
+        counts = dict(marked_current=0, marked_stale=0, missing=0)
+        if profile is None:
+            if job_after:
+                return {"error": "Audit profile changed; restart the scan"}, 409
+            return dict(next=user["id"], job_after=0, has_profile=False, counts=counts)
+
+        scope = """ FROM jobs j JOIN companies c ON c.id=j.company_id
+            WHERE j.is_active=1 AND c.active=1
+            AND (NOT EXISTS(SELECT 1 FROM user_settings WHERE user_id=? AND subscriptions_configured=1)
+                 OR EXISTS(SELECT 1 FROM company_subscriptions WHERE user_id=? AND company_id=j.company_id))"""
+        user_id = user["id"]
+        scanned = conn.execute("SELECT j.id,j.title" + scope + " AND j.id>? ORDER BY j.id LIMIT ?",
+                               (user_id, user_id, job_after, SCORE_COVERAGE_PAGE_SIZE)).fetchall()
+        ranked = role_titles.select(scanned, profile)
+        filtering = pipeline.account_filtering_user(conn, role_titles.filtering_user(user, profile))
+        for offset in range(0, len(ranked), 64):
+            ids = [row["id"] for row in ranked[offset:offset + 64]]
+            markers = ",".join("?" for _ in ids)
+            jobs = conn.execute("SELECT j.*, (SELECT min(s.is_stale) FROM scores s "
+                                "WHERE s.job_id=j.id AND s.user_id=?) AS stale" + scope
+                                + f" AND j.id IN ({markers})", (user_id, user_id, user_id, *ids)).fetchall()
+            for job in pipeline.filter_jobs_for_user(jobs, filtering):
+                stale = job["stale"]
+                counts["missing" if stale is None else "marked_stale" if stale else "marked_current"] += 1
+        return dict(next=user_id, job_after=scanned[-1]["id"] if len(scanned) == SCORE_COVERAGE_PAGE_SIZE else 0,
+                    has_profile=True, counts=counts)
 
     @routes.get("/companies")
     def companies():
