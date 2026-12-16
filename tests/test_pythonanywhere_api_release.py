@@ -101,8 +101,10 @@ class ReleaseTests(unittest.TestCase):
                 patch.object(release, '_migration_module', return_value=helper), \
                 patch.object(release, '_atomic_json'), patch.object(release, '_preflight'), \
                 patch.object(release, '_import_application', return_value=app), \
+                patch.object(release, '_publish_static') as publish_static, \
                 patch.object(release.time, 'time', return_value=1000):
             self.assertIs(release.application(), app)
+            publish_static.assert_called_once_with(release.RELEASES / SHA)
         self.assertEqual(helper.migrate_pending.call_args.kwargs['deadline'],
                          1000 + migration.MAX_MIGRATION_SECONDS)
 

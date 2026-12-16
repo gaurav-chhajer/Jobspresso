@@ -176,9 +176,10 @@ def matches(conn, user_id, selected_filters, now, include_stale=False):
     if selected_filters.get('only_mine'):
         where += " AND EXISTS(SELECT 1 FROM company_subscriptions mine WHERE mine.user_id=s.user_id AND mine.company_id=c.id)"
     params.extend((selected_filters["min_score"], selected_filters["company"], selected_filters["company"]))
-    pattern = like_pattern(selected_filters["search"])
-    where += " AND (j.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR s.matched_skills LIKE ? ESCAPE '\\')"
-    params.extend((pattern,) * 3)
+    if selected_filters["search"]:
+        pattern = like_pattern(selected_filters["search"])
+        where += " AND (j.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR s.matched_skills LIKE ? ESCAPE '\\')"
+        params.extend((pattern,) * 3)
     if selected_filters["location"]:
         where += " AND location_matches(j.location,?)=1"
         params.append(selected_filters["location"])
@@ -188,14 +189,14 @@ def matches(conn, user_id, selected_filters, now, include_stale=False):
     if selected_filters["job_type"]:
         where += " AND lower(COALESCE(json_extract(j.raw_json,'$.employmentType'),json_extract(j.raw_json,'$.categories.commitment'),'')) LIKE ?"
         params.append({"internship": "%intern%", "full-time": "%full%", "part-time": "%part%"}[selected_filters["job_type"]])
-    order = ("s.is_stale ASC,s.fit_score DESC,j.id ASC" if selected_filters["sort"] == "best"
-             else "s.is_stale ASC,j.first_seen_at DESC,j.id DESC")
+    order = ("stale ASC,fit_score DESC,job_id ASC" if selected_filters["sort"] == "best"
+             else "stale ASC,first_seen DESC,job_id DESC")
     funding_order = ""
     if selected_filters["sort"] == "funded":
         funding_order = ("EXISTS(SELECT 1 FROM funded_companies funding WHERE funding.company_id=c.id "
                          "AND julianday(funding.published_at) BETWEEN julianday(?) AND julianday(?))")
         params.extend(((now - timedelta(days=90)).isoformat(), now.isoformat()))
-        order = funding_order + " DESC,s.is_stale ASC,s.fit_score DESC,j.id ASC"
+        order = "funded DESC,stale ASC,fit_score DESC,job_id ASC"
     if selected_filters.get("company_cards") and not selected_filters["company"]:
         best = selected_filters["sort"] in ("best", "funded")
         company_sort = "best_score DESC" if best else "newest DESC"
@@ -230,11 +231,28 @@ def matches(conn, user_id, selected_filters, now, include_stale=False):
         selected_filters["company_count"] = company_count
         selected_filters["opening_count"] = rows[0]["opening_count"]
         return [match(row) for row in rows if row["job_id"] is not None], max(1, (company_count + COMPANY_PAGE_SIZE - 1) // COMPANY_PAGE_SIZE)
-    count_params = params[:-2] if funding_order else params
-    count = conn.execute("SELECT COUNT(*) " + where, count_params).fetchone()[0]
-    rows = conn.execute("SELECT " + MATCH_COLUMNS + " " + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
-                        (*params, PAGE_SIZE, (selected_filters["page"] - 1) * PAGE_SIZE)).fetchall()
-    return [match(row) for row in rows], max(1, (count + PAGE_SIZE - 1) // PAGE_SIZE)
+    page_params = params[-2:] + params[:-2] if funding_order else params
+    funded_column = f", {funding_order} AS funded" if funding_order else ""
+    # Filter once, including any description checks. Sort only compact keys.
+    rows = conn.execute(f"""
+        WITH filtered AS MATERIALIZED (
+            SELECT s.id AS score_id,j.id AS job_id,c.id AS company_id,
+                   s.is_stale AS stale,s.fit_score AS fit_score,j.first_seen_at AS first_seen{funded_column}
+            {where}
+        ), page AS (
+            SELECT *,ROW_NUMBER() OVER (ORDER BY {order}) AS position
+            FROM filtered ORDER BY position LIMIT ? OFFSET ?
+        ), totals AS (
+            SELECT COUNT(*) AS opening_count FROM filtered
+        )
+        SELECT {MATCH_COLUMNS},totals.opening_count
+        FROM totals LEFT JOIN page ON 1=1
+        LEFT JOIN scores s ON s.id=page.score_id
+        LEFT JOIN jobs j ON j.id=page.job_id LEFT JOIN companies c ON c.id=page.company_id
+        ORDER BY page.position
+    """, (*page_params, PAGE_SIZE, (selected_filters["page"] - 1) * PAGE_SIZE)).fetchall()
+    count = rows[0]["opening_count"]
+    return [match(row) for row in rows if row["job_id"] is not None], max(1, (count + PAGE_SIZE - 1) // PAGE_SIZE)
 
 
 def summary(conn, user_id, now, weeks=8):

@@ -630,10 +630,13 @@ class WebFlowTests(unittest.TestCase):
                           (json.dumps(dict(admin_india_only=True)),))
         self.conn.execute("UPDATE jobs SET location='India' WHERE id=1")
         self.conn.commit()
-        with self.client.get('/jobs') as page:
+        with patch.object(pipeline_skeleton, '_admin_india_job_eligible',
+                          wraps=pipeline_skeleton._admin_india_job_eligible) as eligible, \
+                self.client.get('/jobs') as page:
             self.assertEqual(page.status_code, 200)
             self.assertIn(b'Software Engineer 1', page.data)
             self.assertNotIn(b'Software Engineer 2', page.data)
+            self.assertEqual(eligible.call_count, 2)
         with self.client.get('/jobs?job=2') as page:
             self.assertEqual(page.status_code, 404)
         self.conn.execute('UPDATE scores SET is_stale=1 WHERE job_id=1')

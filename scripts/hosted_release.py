@@ -58,6 +58,24 @@ def _atomic_json(path, value):
     temporary.replace(path)
 
 
+def _publish_static(release):
+    """Keep the host's static mapping pointed at the active release."""
+    assets = release / 'frontend' / 'static'
+    if not assets.is_dir() or not assets.resolve().is_relative_to(release.resolve()):
+        raise ValueError('Release static directory is invalid')
+    link = ROOT / 'public-static'
+    if link.is_symlink() and link.resolve() == assets.resolve():
+        return
+    if link.exists() and not link.is_symlink():
+        raise ValueError('Static mapping target already exists')
+    temporary = link.with_name(link.name + '.' + uuid.uuid4().hex + '.tmp')
+    temporary.symlink_to(assets, target_is_directory=True)
+    try:
+        temporary.replace(link)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 @contextmanager
 def _pipeline_lock():
     """Use the same advisory lock as the scheduled worker."""
@@ -308,6 +326,7 @@ def application():
     request = _metadata(_json_file(REQUEST), request=True) if REQUEST.exists() else None
     if request and active and request['sha'] == active['sha']:
         app = _import_application(RELEASES / active['sha'])
+        _publish_static(RELEASES / active['sha'])
         _atomic_json(STATUS, {'run_id': request['run_id'], 'sha': request['sha'],
                               'success': True, 'stage': None})
         return app
@@ -330,6 +349,7 @@ def application():
                 _preflight(release)
                 importing = True
                 app = _import_application(release)
+                _publish_static(release)
                 _atomic_json(ACTIVE, {'sha': request['sha']})
                 _atomic_json(STATUS, {'run_id': request['run_id'], 'sha': request['sha'],
                                       'success': True, 'stage': None})

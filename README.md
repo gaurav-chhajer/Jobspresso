@@ -1171,6 +1171,10 @@ Official setup: [Flask WSGI](https://help.pythonanywhere.com/pages/Flask/) and
 
 ## Automatic PythonAnywhere deployment from main
 
+Map `/static/` to the hosted repository's `public-static` directory in the
+PythonAnywhere Web tab. The release loader updates this link on activation so
+the host serves assets from the same release as the web application.
+
 Deploy only through **Actions > Deploy PythonAnywhere**, or by publishing a
 reviewed commit to `main`. The workflow tests the exact commit before deployment;
 the deployment CLI refuses to run outside GitHub Actions. Direct deployments
