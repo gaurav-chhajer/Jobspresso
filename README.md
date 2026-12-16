@@ -1174,6 +1174,8 @@ Official setup: [Flask WSGI](https://help.pythonanywhere.com/pages/Flask/) and
 Map `/static/` to the hosted repository's `public-static` directory in the
 PythonAnywhere Web tab. The release loader updates this link on activation so
 the host serves assets from the same release as the web application.
+The hosted release archive omits the offline ESCO review catalog. Its source
+file remains available in repository checkouts for taxonomy review.
 
 Deploy only through **Actions > Deploy PythonAnywhere**, or by publishing a
 reviewed commit to `main`. The workflow tests the exact commit before deployment;

@@ -326,7 +326,6 @@ def application():
     request = _metadata(_json_file(REQUEST), request=True) if REQUEST.exists() else None
     if request and active and request['sha'] == active['sha']:
         app = _import_application(RELEASES / active['sha'])
-        _publish_static(RELEASES / active['sha'])
         _atomic_json(STATUS, {'run_id': request['run_id'], 'sha': request['sha'],
                               'success': True, 'stage': None})
         return app

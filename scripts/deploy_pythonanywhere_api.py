@@ -44,6 +44,9 @@ def release_archive(sha):
             if not name:
                 continue
             relative = Path(os.fsdecode(name))
+            # The offline ESCO review builder is excluded from production scoring.
+            if relative.as_posix() == 'backend/taxonomy/esco-review-catalog.json':
+                continue
             path = ROOT / relative
             if not path.is_file() or path.is_symlink():
                 raise ValueError('Release contains a missing or linked tracked file')
