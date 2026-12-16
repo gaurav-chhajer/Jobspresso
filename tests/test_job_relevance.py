@@ -97,6 +97,18 @@ class RelevanceTests(unittest.TestCase):
                 self.assertNotIn('Software Engineer 1', response.json['html'])
         self.assertTrue(relevance.publish_snapshot(self.conn, self.user()))
 
+    def test_missing_snapshot_shows_only_saved_matching_index_rows(self):
+        self.index()
+        self.conn.execute('DELETE FROM relevance_snapshots WHERE user_id=1')
+        self.conn.execute("UPDATE jobs SET title='New role' WHERE id=1")
+        self.conn.commit()
+        with patch.object(relevance, 'snapshot', side_effect=AssertionError('Web request scanned the catalog')):
+            with self.client.get('/jobs/relevance/status') as response:
+                self.assertEqual(response.json['status'], 'refreshing')
+                self.assertIn('Software Engineer 2', response.json['html'])
+                self.assertNotIn('Software Engineer 1', response.json['html'])
+                self.assertNotIn('New role', response.json['html'])
+
     def test_stale_resume_preferences_job_and_subscription_results_are_rejected(self):
         for sql in ("UPDATE users SET resume_text='SQL experience' WHERE id=1",
                     "UPDATE users SET preferences_json='{\"locations\":[\"London\"]}' WHERE id=1",

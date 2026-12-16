@@ -17,6 +17,7 @@ from backend import pipeline_skeleton as pipeline, similarity, store
 TOP_K = 10
 PAGE_SIZE = 20
 LEASE_SECONDS = 600
+REFRESH_INTERVAL = timedelta(days=1)
 MODEL_VERSION = 'qwen-small-4fb4e0c-fp32-prompt-v1-3072'
 
 
@@ -35,7 +36,7 @@ def snapshot_identity(conn, user):
                        embedding=similarity.MODEL_REVISION, scoring=similarity.SCORING_VERSION))
 
 
-def snapshot(conn, user, *, deadline=None):
+def snapshot(conn, user, *, deadline=None, cpu_deadline=None):
     """Stream the catalogue in bounded batches; retain only the best twenty."""
     user = {key: user[key] for key in ('id', 'resume_text', 'preferences_json')}
     filtering = pipeline.account_filtering_user(conn, user)
@@ -55,7 +56,8 @@ def snapshot(conn, user, *, deadline=None):
     preferences_hash = similarity.text_hash(user['preferences_json'])
     after = 0
     while True:
-        if deadline is not None and time.monotonic() >= deadline:
+        if ((deadline is not None and time.monotonic() >= deadline)
+                or (cpu_deadline is not None and time.process_time() >= cpu_deadline)):
             raise TimeoutError('Relevance catalogue scan exceeded its deadline')
         batch = conn.execute(query, (user['id'], after, user['id'], user['id'])).fetchall()
         if not batch:
@@ -114,34 +116,62 @@ def published_snapshot(conn, user, *, allow_preview=False):
         revision=(SELECT revision FROM relevance_catalog_revision WHERE id=1) AS current
         FROM relevance_snapshots WHERE user_id=? AND identity=?''',
         (user['id'], snapshot_identity(conn, user))).fetchone()
-    if row and row['current']:
-        return with_results(conn, user, json.loads(row['summary_json']))
     items = []
-    if row and allow_preview:
-        # During an import, retain only cached items whose inputs still match.
-        # An older batch cannot authorize new reranking work.
+    if row:
+        state = json.loads(row['summary_json'])
+        if row['current']:
+            return with_results(conn, user, state)
+        # A catalog update outside this shortlist need not invalidate the
+        # candidates. Reject changed or closed postings before using the batch.
         profile = {key: user[key] for key in ('id', 'resume_text', 'preferences_json')}
         filtering = pipeline.account_filtering_user(conn, profile)
         identity = digest(dict(user=profile, filtering=filtering, model=MODEL_VERSION,
                                embedding=similarity.MODEL_REVISION, scoring=similarity.SCORING_VERSION))
-        for item in json.loads(row['summary_json'])['items']:
-            job = conn.execute('''SELECT j.*,c.name AS company_name FROM jobs j
-                JOIN companies c ON c.id=j.company_id WHERE j.id=? AND j.is_active=1 AND c.active=1''',
-                (item['job_id'],)).fetchone()
+        for item in state['items']:
+            job = conn.execute('''SELECT j.*,c.name AS company_name,s.rank_score,s.model_revision,s.scoring_version
+                FROM jobs j JOIN companies c ON c.id=j.company_id
+                JOIN local_similarity s ON s.job_id=j.id AND s.user_id=?
+                WHERE j.id=? AND j.is_active=1 AND c.active=1''',
+                (user['id'], item['job_id'])).fetchone()
             if (job and digest([identity, similarity.job_hash(job)]) == item['input_hash']
-                    and item['company_name'] == job['company_name']):
+                    and item['company_name'] == job['company_name']
+                    and (job['rank_score'], job['model_revision'], job['scoring_version']) ==
+                    (item['initial_score'], similarity.MODEL_REVISION, similarity.SCORING_VERSION)):
                 items.append(dict(item, url=store.safe_url(job['url'])))
+        if state['items'] and len(items) == len(state['items']):
+            return with_results(conn, user, dict(state, items=items))
+    if allow_preview and not items and user['resume_text'].strip():
+        filtering = pipeline.account_filtering_user(conn, user)
+        candidates = conn.execute('''SELECT j.*,c.name AS company_name,s.job_hash
+            FROM local_similarity s JOIN jobs j ON j.id=s.job_id JOIN companies c ON c.id=j.company_id
+            WHERE s.user_id=? AND s.resume_hash=? AND s.preferences_hash=?
+            AND s.model_revision=? AND s.scoring_version=? AND j.is_active=1 AND c.active=1
+            AND (NOT EXISTS(SELECT 1 FROM user_settings WHERE user_id=s.user_id AND subscriptions_configured=1)
+                 OR EXISTS(SELECT 1 FROM company_subscriptions WHERE user_id=s.user_id AND company_id=c.id))
+            ORDER BY s.rank_score DESC,s.job_id LIMIT ?''',
+            (user['id'], similarity.text_hash(user['resume_text']), similarity.text_hash(user['preferences_json']),
+             similarity.MODEL_REVISION, similarity.SCORING_VERSION, PAGE_SIZE)).fetchall()
+        items = [dict(job_id=job['id'], title=job['title'], company_name=job['company_name'],
+                      location=job['location'], url=store.safe_url(job['url']), relevance_score=None)
+                 for job in pipeline.filter_jobs_for_user(candidates, filtering)
+                 if similarity.job_hash(job) == job['job_hash']]
     return dict(status='refreshing' if user['resume_text'].strip() else 'resume_required',
-                items=items, eligible=0, indexed=0, completed=0, target=0)
+                items=items if allow_preview else [], eligible=0, indexed=0, completed=0, target=0)
 
 
-def publish_snapshot(conn, user, *, deadline=None):
+def publish_snapshot(conn, user, *, deadline=None, cpu_deadline=None, scheduled=False):
     identity = snapshot_identity(conn, user)
     revision = conn.execute('SELECT revision FROM relevance_catalog_revision WHERE id=1').fetchone()[0]
-    if conn.execute('SELECT 1 FROM relevance_snapshots WHERE user_id=? AND identity=? AND revision=?',
-                    (user['id'], identity, revision)).fetchone():
-        return False
-    state = snapshot(conn, user, deadline=deadline)
+    previous = conn.execute('''SELECT revision, json_extract(summary_json,'$.published_at') AS published_at
+        FROM relevance_snapshots WHERE user_id=? AND identity=?''', (user['id'], identity)).fetchone()
+    now = datetime.now(timezone.utc)
+    if previous:
+        if previous['revision'] == revision:
+            return False
+        if scheduled and previous['published_at'] and now - datetime.fromisoformat(previous['published_at']) < REFRESH_INTERVAL:
+            return False
+    state = snapshot(conn, user, deadline=deadline, cpu_deadline=cpu_deadline)
+    state['published_at'] = now.isoformat()
     with conn:
         conn.execute('BEGIN IMMEDIATE')
         current = conn.execute('SELECT id,resume_text,preferences_json FROM users WHERE id=? AND active=1',

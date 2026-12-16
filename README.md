@@ -2054,12 +2054,14 @@ included in Prospeo's standard license.
 ### Resume relevance shortlist
 
 The **Refresh Relevance** workflow prepares the Relevance shortlist in a separate
-PythonAnywhere console process every ten minutes. It uses the same console and
-concurrency group as deployment. For local development, run
+PythonAnywhere console process on an hourly schedule. It prioritizes accounts
+without a published summary, refreshes other summaries at most daily unless
+profile inputs change, and reserves CPU time for other operations on the free
+host. It uses the same console and concurrency group as deployment. For local development, run
 `python -B -m scripts.refresh_relevance_snapshots` to publish one pass.
-Profile or catalogue changes invalidate the published shortlist until the next
-successful pass. Page and status requests read the published version and apply
-current reranking results without scanning the catalogue.
+Profile changes invalidate the published shortlist. During catalog updates,
+unchanged shortlisted roles and saved results remain available. Page and status
+requests apply current reranking results without scanning the catalogue.
 
 Jobs → Relevance shows cached MiniLM matches immediately and updates progress
 while the separate PC worker indexes eligible postings and reviews the top ten
