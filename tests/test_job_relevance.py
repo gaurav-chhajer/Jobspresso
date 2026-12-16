@@ -42,6 +42,7 @@ class RelevanceTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.json)
             response.close()
             response.request.input_stream.close()
+        relevance.publish_snapshot(self.conn, user)
 
     def claim(self):
         return self.call('claim', dict(after=0, model_version=relevance.MODEL_VERSION))
@@ -52,8 +53,14 @@ class RelevanceTests(unittest.TestCase):
                     [dict(job_id=item['job_id'], score=item['job_id'] / 100) for item in work['items']], failed=failed)
 
     def test_cold_view_is_nonblocking_private_and_then_uses_cache(self):
+        with patch.object(relevance, 'snapshot', side_effect=AssertionError('Web request scanned the catalog')):
+            with self.client.get('/jobs/relevance/status') as response:
+                self.assertEqual(response.json['status'], 'refreshing')
         state = relevance.snapshot(self.conn, self.user())
         self.assertEqual((state['status'], state['indexed'], state['eligible']), ('indexing', 0, 2))
+        self.assertTrue(relevance.publish_snapshot(self.conn, self.user()))
+        with patch.object(relevance, 'snapshot', side_effect=AssertionError('Repeated unchanged scan')):
+            self.assertFalse(relevance.publish_snapshot(self.conn, self.user()))
         self.assertIsNone(self.claim().json['work'])
         with patch('backend.qwen_relevance.Reranker', side_effect=AssertionError('Request loaded model')):
             page = self.client.get('/jobs/relevance')
@@ -79,6 +86,16 @@ class RelevanceTests(unittest.TestCase):
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.assertNotIn('resume_text', response.get_data(as_text=True))
         response.close()
+
+    def test_catalogue_change_discards_snapshot_without_scanning_on_read(self):
+        self.index()
+        self.conn.execute("UPDATE jobs SET title='New role' WHERE id=1")
+        self.conn.commit()
+        with patch.object(relevance, 'snapshot', side_effect=AssertionError('Web request scanned the catalog')):
+            with self.client.get('/jobs/relevance/status') as response:
+                self.assertEqual(response.json['status'], 'refreshing')
+                self.assertNotIn('Software Engineer 1', response.json['html'])
+        self.assertTrue(relevance.publish_snapshot(self.conn, self.user()))
 
     def test_stale_resume_preferences_job_and_subscription_results_are_rejected(self):
         for sql in ("UPDATE users SET resume_text='SQL experience' WHERE id=1",

@@ -4,7 +4,7 @@
   if (!root) return;
   const error = document.getElementById('relevance-error');
   let timer, controller, stopped = false;
-  const pending = () => ['indexing', 'waiting', 'reranking'].includes(root.querySelector('[data-state]')?.dataset.state);
+  const pending = () => ['refreshing', 'indexing', 'waiting', 'reranking'].includes(root.querySelector('[data-state]')?.dataset.state);
   async function refresh() {
     clearTimeout(timer);
     controller?.abort();

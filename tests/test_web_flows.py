@@ -291,7 +291,11 @@ class WebFlowTests(unittest.TestCase):
         before = self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
         apply_migrations(self.conn)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], before)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 75)
+        migrations = Path(__file__).parents[1] / 'backend' / 'migrations'
+        self.assertEqual(
+            [row[0] for row in self.conn.execute('SELECT name FROM schema_migrations ORDER BY name')],
+            sorted(path.name for path in migrations.glob('*.sql')),
+        )
         self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0], 0)
 
     def test_deterministic_breakdown_is_saved_without_evidence_section(self):

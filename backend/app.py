@@ -457,13 +457,13 @@ def create_app(database_path=None, upload_dir=None):
         from backend import job_relevance
         data = context()
         data['active'] = 'jobs'
-        data['relevance'] = job_relevance.snapshot(connection(), g.user)
+        data['relevance'] = job_relevance.published_snapshot(connection(), g.user, allow_preview=True)
         return render('job_relevance', data)
 
     @application.get('/jobs/relevance/status')
     def relevance_status():
         from backend import job_relevance
-        state = job_relevance.snapshot(connection(), g.user)
+        state = job_relevance.published_snapshot(connection(), g.user, allow_preview=True)
         response = jsonify(html=render_template('_relevance_results.html', relevance=state), status=state['status'])
         response.headers['Cache-Control'] = 'no-store'
         return response
