@@ -4,6 +4,9 @@ import json
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
+import requests
+
+from scripts.deploy_pythonanywhere import RemoteDeploymentError
 from scripts.refresh_hosted_relevance import run
 
 
@@ -50,3 +53,34 @@ class HostedRelevanceRefreshTests(unittest.TestCase):
         quota.iter_content.return_value = [b'{"daily_cpu_limit_seconds":100,"daily_cpu_total_usage_seconds":87}']
         run(session, '123')
         session.post.assert_not_called()
+
+    def test_http_rejection_identifies_operation_and_status(self):
+        quota = {'daily_cpu_limit_seconds': 100, 'daily_cpu_total_usage_seconds': 0}
+        active = {'sha': 'a' * 40}
+        for stage, status in (('cpu_quota', 401), ('active-release.json', 403),
+                              ('console_input', 404), ('relevance-refresh-status.json', 429)):
+            with self.subTest(stage=stage):
+                session = MagicMock()
+                rejected = requests.Response()
+                rejected.status_code = status
+                rejected.url = 'https://example.invalid/private-path'
+                responses = []
+                for value in (quota, active, {}):
+                    response = MagicMock()
+                    response.__enter__.return_value.status_code = 200
+                    response.__enter__.return_value.iter_content.return_value = [json.dumps(value).encode()]
+                    responses.append(response)
+                failure = MagicMock()
+                failure.__enter__.return_value = rejected
+                if stage == 'console_input':
+                    session.post.return_value = failure
+                else:
+                    index = ('cpu_quota', 'active-release.json', 'relevance-refresh-status.json').index(stage)
+                    responses[index] = failure
+                session.get.side_effect = responses
+                with self.assertRaises(RemoteDeploymentError) as caught:
+                    run(session, '123')
+                self.assertEqual(caught.exception.stage, stage)
+                self.assertEqual(caught.exception.reason, 'http_rejected')
+                self.assertEqual(caught.exception.http_status, status)
+                self.assertNotIn('private-path', str(caught.exception))

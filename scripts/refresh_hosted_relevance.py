@@ -10,10 +10,17 @@ from uuid import uuid4
 
 import requests
 
-from scripts.deploy_pythonanywhere import API, ROOT, revision
+from scripts.deploy_pythonanywhere import API, ROOT, RemoteDeploymentError, revision
 from scripts.deploy_pythonanywhere_api import _bounded
 
 logger = logging.getLogger(__name__)
+
+
+def _check_response(response, stage):
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as error:
+        raise RemoteDeploymentError(stage, 'http_rejected', response.status_code) from error
 
 
 def run(session, console, clock=time):
@@ -22,11 +29,11 @@ def run(session, console, clock=time):
                          timeout=(8, 15), allow_redirects=False, stream=True) as response:
             if response.status_code == 404:
                 return {}
-            response.raise_for_status()
+            _check_response(response, path)
             return json.loads(_bounded(response, 2048))
 
     with session.get(API + 'cpu/', timeout=(8, 15), allow_redirects=False, stream=True) as response:
-        response.raise_for_status()
+        _check_response(response, 'cpu_quota')
         quota = json.loads(_bounded(response, 2048))
     limit, usage = quota['daily_cpu_limit_seconds'], quota['daily_cpu_total_usage_seconds']
     if type(limit) not in (int, float) or type(usage) not in (int, float) or not 0 <= usage or not 1 <= limit:
@@ -44,7 +51,7 @@ def run(session, console, clock=time):
     with session.post(API + f'consoles/{console}/send_input/',
                       data={'input': f'cd {shlex.quote((ROOT / ".releases" / sha).as_posix())} && {command}\n'},
                       timeout=(8, 15), allow_redirects=False) as response:
-        response.raise_for_status()
+        _check_response(response, 'console_input')
     deadline = clock.monotonic() + 225
     while clock.monotonic() < deadline:
         result = get('relevance-refresh-status.json')
@@ -73,6 +80,10 @@ if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
     try:
         main()
+    except RemoteDeploymentError as error:
+        logger.error('Hosted Relevance refresh stopped stage=%s reason=%s http_status=%s',
+                     error.stage, error.reason, error.http_status)
+        raise SystemExit(1) from error
     except (requests.RequestException, ValueError, KeyError, TimeoutError) as error:
         logger.error('Hosted Relevance refresh stopped (%s)', type(error).__name__)
         raise SystemExit(1) from error
