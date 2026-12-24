@@ -1,0 +1,6 @@
+[[redirects]]
+  from = "/*"
+  to = "https://gauravchhajer.pythonanywhere.com/:splat"
+  status = 200
+  force = true
+  signed = "STUDENTCONNECT_NETLIFY_PROXY_SECRET"

@@ -7,7 +7,9 @@ import sqlite3
 from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import Blueprint, g, redirect, render_template, request, session, url_for
+from joserfc import jwt
 from joserfc.errors import JoseError
+from joserfc.jwk import OctKey
 from requests.exceptions import RequestException
 
 from backend import accounts, pipeline_skeleton as pipeline
@@ -19,6 +21,7 @@ CALLBACK_PATH = "/auth/google/callback"
 LINK_PATH = "/auth/google/link"
 LINK_COOKIE_NAME = "sc_google_link"
 LINK_SECONDS = 10 * 60
+NETLIFY_ORIGIN = "https://jobspresso.netlify.app"
 
 
 def verified_identity(claims):
@@ -71,6 +74,10 @@ def google_account(conn, claims, now, linking_user=None, linking_version=None):
 def register_routes(app, connection, now):
     client_id = os.environ.get("STUDENTCONNECT_GOOGLE_CLIENT_ID", "")
     client_secret = os.environ.get("STUDENTCONNECT_GOOGLE_CLIENT_SECRET", "")
+    proxy_secret = os.environ.get("STUDENTCONNECT_NETLIFY_PROXY_SECRET", "")
+    if proxy_secret and not re.fullmatch(r"[a-f0-9]{64}", proxy_secret):
+        raise ValueError("STUDENTCONNECT_NETLIFY_PROXY_SECRET must contain 64 lowercase hexadecimal characters")
+    proxy_key = OctKey.import_key(proxy_secret.encode("ascii")) if proxy_secret else None
     if bool(client_id) != bool(client_secret):
         raise ValueError("Configure both Google client ID and client secret, or leave both empty")
     if any(value != value.strip() or len(value) > 1024 or any(ord(c) < 33 for c in value)
@@ -84,6 +91,22 @@ def register_routes(app, connection, now):
         client_kwargs={"scope": "openid email profile", "code_challenge_method": "S256", "timeout": 10},
     )
     routes = Blueprint("google_accounts", __name__)
+
+    def callback_uri():
+        signature = request.headers.get("x-nf-sign")
+        if proxy_key is None or signature is None:
+            return site_origin() + CALLBACK_PATH
+        if len(signature) > 2048:
+            raise ValueError("Netlify proxy signature exceeds length limit")
+        claims = jwt.decode(signature, proxy_key, algorithms=["HS256"]).claims
+        if not isinstance(claims, dict) or type(claims.get("exp")) is not int:
+            raise ValueError("Invalid Netlify proxy claims")
+        expected = {"iss": "netlify", "deploy_context": "production", "site_url": NETLIFY_ORIGIN,
+                    "netlify_id": "028f6f35-1ba5-4cc0-988f-6e9d8bca9a38"}
+        if any(claims.get(name) != value for name, value in expected.items()):
+            raise ValueError("Netlify proxy claims do not match the production site")
+        jwt.JWTClaimsRegistry(now=int(now().timestamp())).validate(claims)
+        return NETLIFY_ORIGIN + CALLBACK_PATH
 
     def failure(message, status=400):
         response = app.make_response((render_template("account.html", mode="login", message=message), status))
@@ -137,7 +160,7 @@ def register_routes(app, connection, now):
             return failure("Too many attempts. Wait five minutes and try again.", 429)
         state, browser = accounts.secrets.token_urlsafe(32), accounts.secrets.token_urlsafe(32)
         try:
-            authorization = google.create_authorization_url(site_origin() + CALLBACK_PATH, state=state, prompt="select_account")
+            authorization = google.create_authorization_url(callback_uri(), state=state, prompt="select_account")
         except (OAuthError, JoseError, RequestException, ValueError) as error:
             app.logger.error("Google authorization unavailable (%s)", type(error).__name__)
             return failure("Google sign-in is temporarily unavailable. Try again later.", 503)
@@ -179,7 +202,7 @@ def register_routes(app, connection, now):
         if not code or len(code) > 4096:
             return failure("Google sign-in did not return a valid authorization code.")
         try:
-            token = google.fetch_access_token(redirect_uri=site_origin() + CALLBACK_PATH, code=code, code_verifier=pending["code_verifier"])
+            token = google.fetch_access_token(redirect_uri=callback_uri(), code=code, code_verifier=pending["code_verifier"])
             claims = google.parse_id_token(token, nonce=pending["nonce"], leeway=30)
         except (OAuthError, JoseError, RequestException, ValueError) as error:
             app.logger.error("Google sign-in verification failed (%s)", type(error).__name__)

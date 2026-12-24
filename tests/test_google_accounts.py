@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
+from joserfc import jwt
+from joserfc.jwk import OctKey
 from requests.exceptions import Timeout
 
 from backend import accounts, google_accounts
@@ -15,7 +17,8 @@ from tests.test_web_flows import WebFlowTests
 
 NOW = datetime(2026, 10, 24, 12, tzinfo=timezone.utc)
 ENV = {"STUDENTCONNECT_GOOGLE_CLIENT_ID": "synthetic.apps.googleusercontent.com",
-       "STUDENTCONNECT_GOOGLE_CLIENT_SECRET": "synthetic-client-secret"}
+       "STUDENTCONNECT_GOOGLE_CLIENT_SECRET": "synthetic-client-secret",
+       "STUDENTCONNECT_NETLIFY_PROXY_SECRET": "a" * 64}
 CLAIMS = {"sub": "123456789", "email": "student@example.test", "email_verified": True, "name": "Student"}
 METADATA = {"issuer": "https://accounts.google.com",
             "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
@@ -37,11 +40,11 @@ class GoogleAccountTests(unittest.TestCase):
         self.google = self.app.extensions["authlib.integrations.flask_client"].create_client("google")
         self.google.server_metadata.update(METADATA)
 
-    def start(self, client=None):
+    def start(self, client=None, headers=None):
         client = client or self.client
         page = client.get("/login")
         csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
-        response = client.post("/auth/google", data={"csrf_token": csrf})
+        response = client.post("/auth/google", data={"csrf_token": csrf}, headers=headers)
         self.assertEqual(response.status_code, 302)
         params = parse_qs(urlsplit(response.location).query)
         return params["state"][0], params, response
@@ -51,6 +54,31 @@ class GoogleAccountTests(unittest.TestCase):
                 patch.object(self.google, "parse_id_token", return_value=CLAIMS if claims is None else claims) as verify:
             response = (client or self.client).get(google_accounts.CALLBACK_PATH, query_string={"state": state, "code": "synthetic-code"})
         return response, exchange, verify
+
+    def test_signed_netlify_login_and_callback_use_netlify_origin(self):
+        claims = {"iss": "netlify", "deploy_context": "production", "site_url": "https://jobspresso.netlify.app",
+                  "netlify_id": "028f6f35-1ba5-4cc0-988f-6e9d8bca9a38", "exp": int(NOW.timestamp()) + 60}
+        key = OctKey.import_key(ENV["STUDENTCONNECT_NETLIFY_PROXY_SECRET"].encode("ascii"))
+        headers = {"x-nf-sign": jwt.encode({"alg": "HS256"}, claims, key)}
+        state, params, _ = self.start(headers=headers)
+        expected = "https://jobspresso.netlify.app/auth/google/callback"
+        self.assertEqual(params["redirect_uri"], [expected])
+        with patch.object(self.google, "fetch_access_token", return_value={"id_token": "synthetic"}) as exchange, \
+                patch.object(self.google, "parse_id_token", return_value=CLAIMS):
+            response = self.client.get(google_accounts.CALLBACK_PATH, headers=headers,
+                                       query_string={"state": state, "code": "synthetic-code"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Google sign-in complete", response.data)
+        self.assertEqual(exchange.call_args.kwargs["redirect_uri"], expected)
+
+        anonymous = self.app.test_client()
+        page = anonymous.get("/login")
+        csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        for invalid in ("invalid", jwt.encode({"alg": "HS256"}, dict(claims, exp=0), key),
+                        jwt.encode({"alg": "HS256"}, dict(claims, deploy_context="deploy-preview"), key)):
+            with self.subTest(signature_kind=invalid[:7]):
+                response = anonymous.post("/auth/google", data={"csrf_token": csrf}, headers={"x-nf-sign": invalid})
+                self.assertEqual(response.status_code, 503)
 
     def test_public_signup_and_returning_login_without_invitation(self):
         self.assertIn(b"Continue with Google", self.client.get("/register").data)

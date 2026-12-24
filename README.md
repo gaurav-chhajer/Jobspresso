@@ -1169,6 +1169,23 @@ private backups and monitor storage limits and web-app expiry.
 Official setup: [Flask WSGI](https://help.pythonanywhere.com/pages/Flask/) and
 [Force HTTPS](https://help.pythonanywhere.com/pages/ForcingHTTPS/).
 
+### Optional free Netlify address
+
+Keep `STUDENTCONNECT_BASE_URL` pointed at PythonAnywhere. Register both
+`https://gauravchhajer.pythonanywhere.com/auth/google/callback` and
+`https://jobspresso.netlify.app/auth/google/callback` on the Google Web OAuth client.
+Generate a separate 64-character lowercase hexadecimal secret with
+`secrets.token_hex(32)`. Store the same value as
+`STUDENTCONNECT_NETLIFY_PROXY_SECRET` in the private PythonAnywhere `.env` and
+the free Jobspresso Netlify project's environment variables. If Netlify offers
+environment variable scopes, include Runtime.
+
+Release the Flask change through the existing PythonAnywhere workflow, then
+deploy only the `netlify-proxy/` configuration to the Jobspresso Netlify project.
+The signed production proxy selects the Netlify Google callback. Direct visits
+continue to use the PythonAnywhere callback. Check sign-in and sign-out on both
+addresses before sharing the Netlify URL.
+
 ## Automatic PythonAnywhere deployment from main
 
 Map `/static/` to the hosted repository's `public-static` directory in the
