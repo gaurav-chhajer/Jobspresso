@@ -87,7 +87,11 @@ class ReachOutBillingTests(unittest.TestCase):
 
             with patch('backend.reach_out_billing.provider_call', side_effect=create_link):
                 response = self.post(checkout, {'tier': str(tier), 'user_id': '2'})
-            self.assertEqual(response.status_code, 303)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(f'href="https://rzp.io/rzp/fixture{tier}"'.encode(), response.data)
+            self.assertIn(b'window.location.replace(', response.data)
+            self.assertIn("form-action 'self' https://accounts.google.com;",
+                          response.headers['Content-Security-Policy'])
             order = self.conn.execute('SELECT * FROM reach_out_pack_checkouts WHERE link_id=?',
                                       (link_id,)).fetchone()
             self.assertEqual(order['user_id'], 1)

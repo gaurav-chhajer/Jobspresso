@@ -9,7 +9,7 @@ from datetime import timezone
 
 import razorpay
 import requests
-from flask import current_app, g, jsonify, redirect, render_template, request
+from flask import current_app, g, jsonify, render_template, request
 from razorpay.errors import SignatureVerificationError
 
 
@@ -168,7 +168,7 @@ def register_routes(app, connection, context, now):
         with conn:
             conn.execute('''INSERT INTO reach_out_pack_checkouts (link_id,reference_id,user_id,tier,amount)
                 VALUES (?,?,?,?,?)''', (link_id, reference, g.user['id'], tier, amount))
-        return redirect(checkout_url, code=303)
+        return render_template('reach_out_checkout.html', **context(), checkout_url=checkout_url)
 
     @app.post('/api/create-subscription')
     def reach_out_create_subscription():

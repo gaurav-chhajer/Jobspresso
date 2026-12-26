@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Razorpay checkout · Jobspresso{% endblock %}
+{% block content %}
+<section class="page-panel" aria-labelledby="checkout-title">
+  <h1 id="checkout-title">Continue to Razorpay</h1>
+  <p>Your checkout is ready.</p>
+  <a class="btn p" id="razorpay-checkout-link" href="{{ checkout_url }}">Open Razorpay checkout</a>
+</section>
+<script nonce="{{ g.script_nonce }}">
+  window.location.replace(document.getElementById('razorpay-checkout-link').href);
+</script>
+{% endblock %}
