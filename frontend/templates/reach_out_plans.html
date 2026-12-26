@@ -2,8 +2,7 @@
 {% from 'macros.html' import csrf %}
 {% block title %}Reach Out email packs &middot; Jobspresso{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-credits.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-credits.js') }}"></script>
-{% if subscription and cancellation_available %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-credits.css') }}">{% if subscription and cancellation_available %}
 <script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-out-billing.js') }}"></script>
 {% endif %}
 {% endblock %}

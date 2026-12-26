@@ -469,19 +469,19 @@ class WebFlowTests(unittest.TestCase):
                 self.assertNotIn(b'id="match-constellation"', response.data)
                 script = re.search(rb'<script defer nonce="([^"]+)" src="/static/js/jobspresso.js\?v=[a-f0-9]{16}"></script>', response.data)
                 self.assertIsNotNone(script)
-                self.assertRegex(response.data, rb'<script defer nonce="' + re.escape(script.group(1)) + rb'" src="/static/js/jp-polish\.js\?v=[a-f0-9]{16}"></script>')
+                self.assertNotIn(b"/static/js/jp-polish.js", response.data)
                 policy = response.headers["Content-Security-Policy"]
                 self.assertIn("script-src 'nonce-" + script.group(1).decode() + "'", policy)
                 self.assertIn("script-src-attr 'none'", policy)
                 self.assertNotIn("script-src 'self'", policy)
                 self.assertNotIn("script-src 'unsafe-inline'", policy)
                 if route == "/settings":
-                    self.assertEqual(response.data.count(b"<script"), 6)
+                    self.assertEqual(response.data.count(b"<script"), 5)
                     self.assertRegex(response.data, rb'src="/static/js/companies.js\?v=[a-f0-9]{16}"')
                     self.assertRegex(response.data, rb'src="/static/js/preferences.js\?v=[a-f0-9]{16}"')
                     self.assertRegex(response.data, rb'href="/static/css/preferences.css\?v=[a-f0-9]{16}"')
                 elif route == "/jobs":
-                    self.assertEqual(response.data.count(b"<script"), 6)
+                    self.assertEqual(response.data.count(b"<script"), 3)
                     self.assertRegex(response.data, rb'src="/static/js/jobs-list.js\?v=[a-f0-9]{16}"')
                     self.assertIn("connect-src 'self'", policy)
                 else:

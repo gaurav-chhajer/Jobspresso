@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% from 'macros.html' import score_ring, csrf %}
 {% block title %}Reach out &middot; Jobspresso{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-credits.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-credits.js') }}"></script><link rel="stylesheet" href="{{ url_for('static', filename='css/reach-out.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-out.js') }}"></script>{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-credits.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/reach-out.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-out.js') }}"></script>{% endblock %}
 {% block content %}
 {% import '_reach_credits.html' as rc %}
 {% set role = reach_data.job %}{% set company = reach_data.company %}

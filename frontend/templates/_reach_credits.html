@@ -1,7 +1,7 @@
 {% macro meter(reveals, searches) %}
-<div class="rc-meter" aria-label="Reach Out credits">
-  <label>Email reveals <b>{{ reveals }}</b><progress max="{{ [reveals, 5]|max }}" value="{{ reveals }}"></progress></label>
-  <label>Company searches <b>{{ searches }}</b><progress max="{{ [searches, 1]|max }}" value="{{ searches }}"></progress></label>
+<div class="rc-meter" role="group" aria-label="Reach Out credits">
+  <span class="rc-stat">Email reveals <b>{{ reveals }}</b></span>
+  <span class="rc-stat">Company searches <b>{{ searches }}</b></span>
   <a class="btn" href="{{ url_for('reach_out_plans') }}">Get more credits</a>
 </div>
 {% endmacro %}

@@ -22,7 +22,6 @@
 <script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/workspace.js') }}"></script>
 {% block extra_head %}{% endblock %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/jp-polish.css') }}">
-<script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/jp-polish.js') }}"></script>
 </head>
 <body class="{% block body_class %}{% endblock %}" data-page="{{ active or '' }}">
 <a class="skip-link" href="#main">Skip to content</a>
