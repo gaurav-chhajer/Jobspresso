@@ -56,7 +56,7 @@ class CompanySearchTests(unittest.TestCase):
         self.assertEqual(page.status_code,200)
         self.assertIn(b'Catalog company 1099',page.data)
         self.assertIn(b'Zeta selected company',page.data)
-        self.assertIn(b'<noscript><form method="get"',page.data)
+        self.assertIn(b'id="company-search-controls"', page.data)
         self.assertEqual(self.conn.execute('SELECT company_id FROM company_subscriptions').fetchone()[0],self.chosen)
 
 

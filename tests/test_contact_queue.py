@@ -52,7 +52,7 @@ class ContactQueueTests(unittest.TestCase):
         self.assertIsNone(self.claim().json['task'])
         self.assertEqual(self.save(task).json, {'saved': True, 'duplicate': False})
         self.assertEqual(self.save(task).json, {'saved': True, 'duplicate': True})
-        self.assertIn(b'priya@alpha.example', self.client.get('/jobs/2/reach-out').data)
+        self.assertIn(b'priya@alpha.example', self.client.get('/admin/jobs/2/contact-preview').data)
         self.assertEqual(self.conn.execute('SELECT count(*) FROM company_contacts').fetchone()[0], 1)
         self.assertEqual(self.conn.execute('SELECT status FROM company_contact_searches').fetchone()[0], 'complete')
         with patch('backend.contact_discovery.discover') as discovery:
@@ -88,7 +88,7 @@ class ContactQueueTests(unittest.TestCase):
         self.enqueue()
         self.assertEqual(self.save(self.claim().json['task'], [], 'prospeo_credits_exhausted').status_code, 200)
         self.assertEqual(self.conn.execute('SELECT status FROM company_contact_searches').fetchone()[0], 'failed')
-        self.assertIn(b'insufficient free credits', self.client.get('/jobs/1/reach-out').data)
+        self.assertIn(b'insufficient free credits', self.client.get('/admin/jobs/1/contact-preview').data)
 
     def test_invalid_or_unverified_results_are_rejected_atomically(self):
         self.enqueue()

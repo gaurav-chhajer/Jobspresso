@@ -14,6 +14,7 @@ from flask import Flask, flash, g, jsonify, redirect, render_template, request, 
 from werkzeug.utils import secure_filename
 
 from backend import accounts, admin, automatic_matching, cloud_worker, email_unsubscribe, feedback, google_accounts, groq_limits, hosting, matching_tasks, resumes, scoring_feedback, store, tracker_analytics, workflow_monitor
+from backend import reach_out_billing, reach_out_packs
 from backend.pipeline_skeleton import GROQ_API_KEY, extract_job_description, get_unsent_top_matches
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +115,9 @@ def create_app(database_path=None, upload_dir=None):
             return "This hostname is not configured for Jobspresso.", 403
         g.user, g.account = None, None
         if request.endpoint == 'static':
+            return None
+        if request.endpoint == "reach_out_webhook":
+            # Razorpay authenticates this endpoint with the signed raw request body.
             return None
         if request.endpoint == "mcp_endpoint":
             # The protocol endpoint authenticates a bearer credential without using cookies.
@@ -252,7 +256,8 @@ def create_app(database_path=None, upload_dir=None):
             response.headers["Content-Security-Policy"] += (
                 f"; script-src 'nonce-{g.script_nonce}'; script-src-attr 'none'"
             )
-        if request.endpoint in ('workflow_monitor_page', 'jobs', 'jobs_relevance', 'settings_page', 'admin.reach_out'):
+        if request.endpoint in ('workflow_monitor_page', 'jobs', 'jobs_relevance', 'settings_page', 'admin.reach_out',
+                                'admin.reach_out_legacy', 'reach_out_plans'):
             response.headers['Content-Security-Policy'] += "; connect-src 'self'"
         if "timing_start" in g and g.get("user"):
             mark_time("finish")
@@ -446,10 +451,14 @@ def create_app(database_path=None, upload_dir=None):
                     application.logger.warning("Job description unavailable (job_id=%s)", data["selected"]["job_id"])
                     data["selected"]["description"] = "The saved posting has no usable description. Read the source posting before applying."
         mark_time("details")
-        data['reach_out_enabled'] = bool(g.account and g.account['is_admin'])
+        data['reach_out_enabled'] = bool(g.account)
         if data['reach_out_enabled']:
             from backend.reach_out import decorate_matches
-            decorate_matches(connection(), data['matches'] + ([data['selected']] if data['selected'] else []))
+            stamp = utc_now()
+            reveals, searches = reach_out_packs.balances(conn, user_id, stamp)
+            data['reach_credits'] = {'reveals': reveals, 'searches': searches}
+            decorate_matches(conn, data['matches'] + ([data['selected']] if data['selected'] else []),
+                             user_id, stamp)
         return render("jobs", data)
 
     @application.get('/jobs/relevance')
@@ -901,6 +910,8 @@ def create_app(database_path=None, upload_dir=None):
                                           content_type=response.headers.get("Content-Type"))
 
     admin.register_routes(application, connection, context, lambda: utc_now(), database, uploads)
+    reach_out_billing.register_routes(application, connection, context, lambda: utc_now())
+    reach_out_packs.register_routes(application, connection, lambda: utc_now())
     google_accounts.register_routes(application, connection, lambda: utc_now())
     cloud_worker.register_routes(application, connection, database)
     return application

@@ -368,7 +368,7 @@ def register_routes(routes, connection, context, now, pages, audit):
         job = company_for_job(conn, job_id)
         if job is None:
             return 'Job not found.', 404
-        return redirect(url_for('admin.reach_out', job_id=job_id))
+        return redirect(url_for('admin.reach_out_legacy', job_id=job_id))
 
     @routes.post('/jobs/<int:job_id>/reach-out/contacts')
     @routes.post('/admin/jobs/<int:job_id>/contacts')
@@ -387,11 +387,11 @@ def register_routes(routes, connection, context, now, pages, audit):
                                  (company_id,)).fetchone()
             cached = conn.execute('SELECT role,email FROM company_contacts WHERE company_id=?', (company_id,))
             if any(hiring_role(row['role']) and usable_person_address(row['email']) for row in cached):
-                return redirect(url_for('admin.reach_out', job_id=job_id))
+                return redirect(url_for('admin.reach_out_legacy', job_id=job_id))
             if state:
                 running = state['status'] == 'running' and datetime.fromisoformat(state['started_at']) >= now() - SEARCH_LEASE
                 if running or state['status'] == 'complete' and request.form.get('retry') != 'yes':
-                    return redirect(url_for('admin.reach_out', job_id=job_id))
+                    return redirect(url_for('admin.reach_out_legacy', job_id=job_id))
             conn.execute('''INSERT INTO company_contact_searches(company_id,run_id,status,started_at)
                 VALUES(?,?,'running',?) ON CONFLICT(company_id) DO UPDATE SET
                 run_id=excluded.run_id,status='running',started_at=excluded.started_at,
@@ -400,7 +400,7 @@ def register_routes(routes, connection, context, now, pages, audit):
             if pc_worker:
                 contact_queue.enqueue(conn, company_id, run_id)
         if pc_worker:
-            return redirect(url_for('admin.reach_out', job_id=job_id))
+            return redirect(url_for('admin.reach_out_legacy', job_id=job_id))
         try:
             contacts, pages_read = discover(job['name'], current_app.logger)
         except Exception as error:
@@ -428,4 +428,4 @@ def register_routes(routes, connection, context, now, pages, audit):
                         WHERE company_id=? AND run_id=?''', (stamp, pages_read, company_id, run_id))
                     audit(conn, g.user['id'], 'contact_search', 'company', company_id, now(),
                           'completed; contacts=' + str(len(contacts)))
-        return redirect(url_for('admin.reach_out', job_id=job_id))
+        return redirect(url_for('admin.reach_out_legacy', job_id=job_id))

@@ -20,7 +20,12 @@ function harness() {
   }
   const status = element({textContent: ''});
   function makePanel(jobId) {
-    return element({dataset: {jobId}, scrollTop: 77, replaceWith(next) { currentPanel = next; }});
+    return element({
+      dataset: {jobId}, scrollTop: 77,
+      replaceWith(next) { currentPanel = next; },
+      scrollIntoView() {},
+      focus() {}
+    });
   }
   let currentPanel = makePanel('1');
   const links = ['1', '2', '3'].map(jobId => {
@@ -28,12 +33,18 @@ function harness() {
     return element({href: `http://localhost/jobs?page=2&min_score=70&job=${jobId}#job-detail`,
       tile, closest() { return tile; }});
   });
-  const list = element({querySelectorAll() { return links; }, contains(link) { return links.includes(link); }});
+  const list = element({
+    classList: {add() {}},
+    querySelector() { return null; },
+    querySelectorAll(selector) { return selector === '.job-tile .jt-link' ? links : []; },
+    contains(link) { return links.includes(link); }
+  });
   const document = {
     getElementById(id) { return {'match-list': list, 'job-selection-status': status, 'job-detail': currentPanel}[id]; },
     importNode(node) { return node; }
   };
   const window = element({location: new URL('http://localhost/jobs?page=2&min_score=70'),
+    matchMedia() { return {matches: true}; },
     history: {pushState(state, title, url) { history.push(url); window.location = new URL(url); }},
     setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); }});
@@ -44,7 +55,8 @@ function harness() {
   vm.runInNewContext(code, {document, window, fetch, DOMParser, URL, AbortController});
   function click(index, extra = {}) {
     const event = Object.assign({button: 0, defaultPrevented: false,
-      target: {closest() { return links[index]; }}, preventDefault() { this.defaultPrevented = true; }}, extra);
+      target: {closest(selector) { return selector === '.jt-link' ? links[index] : null; }},
+      preventDefault() { this.defaultPrevented = true; }}, extra);
     list.listeners.click(event);
     return event;
   }

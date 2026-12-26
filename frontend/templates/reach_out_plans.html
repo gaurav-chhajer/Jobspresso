@@ -1,0 +1,64 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf %}
+{% block title %}Reach Out email packs &middot; Jobspresso{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-credits.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-credits.js') }}"></script>
+{% if subscription and cancellation_available %}
+<script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-out-billing.js') }}"></script>
+{% endif %}
+{% endblock %}
+{% block content %}
+<section class="page-panel" id="reach-out-billing" data-cancel="{{ url_for('reach_out_cancel_subscription') }}"
+         data-csrf="{{ csrf_token() }}">
+  <h1>Get more credits</h1>
+  <p>{{ reveals }} email {{ 'reveal' if reveals == 1 else 'reveals' }} and {{ searches }} company {{ 'search' if searches == 1 else 'searches' }} remaining.</p>
+  <p>Each account starts with 5 email reveals and 1 company search. One-time pack credits carry forward.</p>
+  {% if budget_exhausted %}
+  <p>Reach Out is out of provider credits for new lookups.</p>
+  {% endif %}
+  {% if waitlisted %}
+  <p>You are on the Reach Out waitlist.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('reach_out_join_waitlist') }}">
+    {{ csrf() }}<button class="btn" type="submit">Join the Reach Out waitlist</button>
+  </form>
+  {% endif %}
+  <div class="rc-packs">
+  {% for tier, pack in packs.items() %}
+  <div class="rc-pack">
+  <h2>{{ tier }} email reveals</h2><span class="rc-price">₹{{ pack[0] }}</span><p>{{ pack[1] }} company searches</p>
+  {% if payment_links[tier] and not budget_exhausted %}
+  <a class="btn p" href="{{ payment_links[tier] }}" target="_blank" rel="noopener noreferrer">Buy {{ tier }} emails</a>
+  {% endif %}
+  </div>
+  {% endfor %}
+  </div>
+  {% if payment_links.values() | select | list and not budget_exhausted %}
+  <p>Use the email on your Jobspresso account when paying. An administrator adds the pack after verifying your payment.</p>
+  {% elif not budget_exhausted %}
+  <p>Pack purchases are currently unavailable.</p>
+  {% endif %}
+  {% if subscription %}
+    {% if subscription.cancel_requested %}
+    <p>Cancellation requested. Your existing subscription remains active until the paid period ends.</p>
+    {% elif cancellation_available %}
+    <button type="button" class="btn" data-cancel-subscription>{{ 'Cancel existing renewal' if subscription.authorized else 'Cancel pending subscription' }}</button>
+    {% else %}
+    <p>Contact the site administrator to manage your existing subscription.</p>
+    {% endif %}
+  {% endif %}
+  {% if g.account.is_admin %}
+  <h2>Grant a paid pack</h2>
+  <form method="post" action="{{ url_for('reach_out_grant_pack') }}" class="page-form">
+    {{ csrf() }}
+    <label>Account ID <input name="account_id" inputmode="numeric" required></label>
+    <label>Razorpay payment ID <input name="payment_id" maxlength="44" required></label>
+    <label>Pack <select name="tier"><option value="50">50 emails</option><option value="100">100 emails</option></select></label>
+    <label><input type="checkbox" name="confirmed" value="yes" required> I verified the captured payment, amount, and buyer in Razorpay.</label>
+    <button class="btn" type="submit">Grant pack</button>
+  </form>
+  {% endif %}
+  <p role="status" aria-live="polite" data-status></p>
+  <a href="{{ url_for('jobs') }}">Back to job matches</a>
+</section>
+{% endblock %}

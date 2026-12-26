@@ -1,28 +1,39 @@
-"""Admin-only Jobs entry point and scoped draft generation."""
+"""Signed-in Jobs entry point and scoped company credits and drafts."""
 
 import re
 import unittest
 from unittest.mock import patch
 
+from backend.reach_out_packs import balances
 from tests import test_contact_discovery
+from tests.test_admin_integration import AdminIntegrationTests, NOW
 
 
 class ReachOutTests(unittest.TestCase):
     setUp = test_contact_discovery.AdminContactTests.setUp
     seed_user = test_contact_discovery.AdminContactTests.seed_user
     post = test_contact_discovery.AdminContactTests.post
+    second_user = AdminIntegrationTests.second_user
 
     def save_contact(self):
         with patch('backend.contact_discovery.discover', return_value=([test_contact_discovery.CONTACT], 1)):
             self.post('/jobs/1/reach-out/contacts', {})
-        return self.conn.execute('SELECT id FROM company_contacts').fetchone()[0]
+        contact_id = self.conn.execute('SELECT id FROM company_contacts').fetchone()[0]
+        with self.conn:
+            self.conn.execute('INSERT INTO reach_out_person_searches VALUES (1,?)', (NOW.isoformat(),))
+            self.conn.execute('INSERT INTO reach_out_search_use VALUES (1,1)')
+            self.conn.execute('''INSERT INTO reach_out_person_candidates
+                (id,company_id,provider_person_id,name,role,contact_id) VALUES
+                (1,1,'test-person','Priya Sharma','Technical Recruiter',?)''', (contact_id,))
+            self.conn.execute('INSERT INTO reach_out_reveals (user_id,candidate_id) VALUES (1,1)')
+        return contact_id
 
     def draft(self, payload, job_id=1):
         page = self.client.get('/settings')
         token = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
         return self.client.post(f'/jobs/{job_id}/reach-out/draft', json=payload, headers={'X-CSRF-Token': token})
 
-    def test_jobs_card_is_visible_only_to_admin(self):
+    def test_jobs_card_is_visible_to_signed_in_users(self):
         self.save_contact()
         page = self.client.get('/jobs?job=1')
         self.assertEqual(page.status_code, 200)
@@ -34,13 +45,25 @@ class ReachOutTests(unittest.TestCase):
             self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
         page = self.client.get('/jobs?job=1')
         self.assertEqual(page.status_code, 200)
-        self.assertNotIn(b'jd-reach-h', page.data)
+        self.assertIn(b'jd-reach-h', page.data)
         self.assertNotIn(b'priya@alpha.example', page.data)
-        with patch('backend.recruiter_ai.generate') as generate:
-            self.assertEqual(self.client.get('/jobs/1/reach-out').status_code, 403)
-            self.assertEqual(self.post('/jobs/1/reach-out/contacts', {}).status_code, 403)
-            self.assertEqual(self.draft({'contact_id': 1}).status_code, 403)
-            generate.assert_not_called()
+        self.assertEqual(self.client.get('/jobs/1/reach-out').status_code, 200)
+        self.assertEqual(self.post('/jobs/1/reach-out/contacts', {}).status_code, 403)
+        self.assertEqual(self.post('/admin/jobs/1/contacts', {}).status_code, 403)
+
+    def test_signed_in_user_cannot_draft_to_another_accounts_reveal(self):
+        contact_id = self.save_contact()
+        self.second_user()
+        with self.conn:
+            self.conn.execute('UPDATE accounts SET email_verified=1 WHERE user_id=2')
+        with self.client.session_transaction() as session:
+            session['user_id'] = 2
+        page = self.client.get('/jobs/1/reach-out')
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn(b'priya@alpha.example', page.data)
+        self.assertIn(b'/jobs/1/reach-out/search', page.data)
+        self.assertEqual(self.draft({'contact_id': contact_id}).status_code, 404)
+        self.assertEqual(self.client.get('/admin/jobs/1/contact-preview').status_code, 403)
 
     def test_search_states_use_user_facing_copy_without_search_engine_details(self):
         from tests.test_admin_integration import NOW
@@ -54,7 +77,7 @@ class ReachOutTests(unittest.TestCase):
                     self.conn.execute('''INSERT INTO company_contact_searches(company_id,run_id,status,started_at,pages_read)
                         VALUES(1,'copy-check',?,?,0) ON CONFLICT(company_id) DO UPDATE SET
                         status=excluded.status,started_at=excluded.started_at''', (status, started))
-                page = self.client.get('/jobs/1/reach-out')
+                page = self.client.get('/admin/jobs/1/contact-preview')
                 self.assertEqual(page.status_code, 200)
                 self.assertIn(expected, page.data)
                 for internal in (b'PC worker', b'public pages', b'SearXNG', b'Gemini configuration'):
@@ -88,6 +111,16 @@ class ReachOutTests(unittest.TestCase):
                 self.assertEqual(generate.call_args.args[1]['resume'], 'Python resume')
                 self.assertIn(instruction, generate.call_args.args[0])
 
+    def test_drafting_does_not_spend_another_credit_or_reset_on_new_month(self):
+        contact_id = self.save_contact()
+        with patch('backend.recruiter_ai.generate', return_value={'subject': 'Hello', 'body': 'A draft'}) as generate:
+            for _ in range(6):
+                self.assertEqual(self.draft({'contact_id': contact_id}).status_code, 200)
+            self.assertEqual(generate.call_count, 6)
+            with patch('backend.app.utc_now', return_value=NOW.replace(month=12, day=1, hour=0)):
+                self.assertEqual(self.draft({'contact_id': contact_id}).status_code, 200)
+        self.assertEqual(balances(self.conn, 1, NOW.replace(month=12, day=1)), (4, 0))
+
     def test_invalid_purpose_is_rejected_before_ai_generation(self):
         contact_id = self.save_contact()
         with patch('backend.recruiter_ai.generate') as generate:
@@ -114,6 +147,21 @@ class ReachOutTests(unittest.TestCase):
         with patch('backend.recruiter_ai.generate') as generate:
             self.assertEqual(self.draft({'contact_id': contact_id}).status_code, 400)
             generate.assert_not_called()
+
+    def test_malformed_provider_candidate_returns_retry_message(self):
+        contact_id = self.save_contact()
+        with patch('backend.recruiter_ai.gemini.configuration', return_value=('test-key', 'test-model')), \
+                patch('backend.recruiter_ai.gemini.log_request_diagnostics'), \
+                patch('backend.recruiter_ai.requests.post'), \
+                patch('backend.recruiter_ai.gemini.bounded_json', return_value={
+                    'candidates': [{'finishReason': 'STOP', 'content': None}],
+                }):
+            response = self.draft({'contact_id': contact_id})
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('Retry or write your own message', response.json['error'])
+        self.assertEqual(self.conn.execute(
+            "SELECT detail FROM admin_audit_log WHERE action='reach_out_draft'"
+        ).fetchone()[0], 'failed')
 
     def test_unrelated_older_contact_is_hidden_and_cannot_receive_a_draft(self):
         contact_id = self.save_contact()

@@ -72,10 +72,6 @@
     pending = controller;
     const timeout = window.setTimeout(() => controller.abort(), 8000);
     panel.setAttribute('aria-busy', 'true');
-    panel.inert = true;
-    panel.hidden = false;
-    panel.scrollTop = 0;
-    panel.scrollIntoView({block: 'start'});
     status.textContent = 'Loading selected match...';
     try {
       // Reuse authenticated, escaped HTML; retain the surrounding page and its scroll position.
@@ -105,8 +101,6 @@
       window.clearTimeout(timeout);
       if (request === sequence) {
         panel.removeAttribute('aria-busy');
-        panel.inert = false;
-        syncPanel();
         pending = null;
       }
     }
@@ -122,7 +116,6 @@
       if (pending) pending.abort();
       pending = null;
       panel.removeAttribute('aria-busy');
-      panel.inert = false;
       const tile = (toggle || pick).closest('[data-company-panel]');
       if (pick) {
         pickRole(tile, pick.dataset.rolePick);
@@ -148,7 +141,6 @@
       if (pending) pending.abort();
       pending = null;
       panel.removeAttribute('aria-busy');
-      panel.inert = false;
       status.textContent = 'Selected match updated.';
       return;
     }
@@ -163,7 +155,6 @@
     if (pending) pending.abort();
     pending = null;
     panel.removeAttribute('aria-busy');
-    panel.inert = false;
     if (event.persisted) return;
     list.removeEventListener('click', click);
     window.removeEventListener('popstate', restore);

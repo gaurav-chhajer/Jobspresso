@@ -148,7 +148,6 @@
     if (!loader) return;
     let pending = false;
     let loaderTimer;
-    const loaderText = loader.querySelector('span:last-child');
     function resetLoader() {
         pending = false;
         window.clearTimeout(loaderTimer);
@@ -181,7 +180,6 @@
             // Let later handlers claim in-page selections before showing a page loader.
             window.queueMicrotask(() => {
                 if (event.defaultPrevented) return;
-                if (loaderText) loaderText.textContent = 'Loading page...';
                 pending = true;
                 loaderTimer = window.setTimeout(showLoader, 350);
             });
@@ -192,15 +190,8 @@
                 new URL(event.target.action, location.href).origin === location.origin) {
             window.queueMicrotask(() => {
                 if (event.defaultPrevented) return;
-                const form = event.target;
-                const action = new URL(form.action, location.href).pathname;
-                if (loaderText) loaderText.textContent = form.method.toLowerCase() === 'get' ? 'Loading results...' :
-                    action === '/applications' ? 'Saving application...' :
-                    action.includes('draft') ? 'Drafting your resume...' :
-                    action === '/settings' ? 'Saving settings...' :
-                    action === '/resume' ? 'Updating your resume...' : 'Submitting...';
                 pending = true;
-                showLoader();
+                loaderTimer = window.setTimeout(showLoader, 350);
             });
         }
     });

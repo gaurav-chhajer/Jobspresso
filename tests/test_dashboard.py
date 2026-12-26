@@ -48,13 +48,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Jobspresso", response.data)
 
-    def test_tracker_navigation_hidden_without_applications(self):
+    def test_tracker_navigation_visible_without_applications(self):
         self.seed()
         for path in ('/', '/jobs', '/applications', '/analytics'):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
-                self.assertNotIn(b'>Tracker</a>', response.data)
+                self.assertIn(b'>Tracker</a>', response.data)
 
     def test_tracker_navigation_appears_after_saving_a_role(self):
         self.seed()
@@ -72,7 +72,7 @@ class DashboardTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200)
                     self.assertIn(b'>Tracker</a>', response.data)
 
-    def test_tracker_navigation_ignores_other_users_applications(self):
+    def test_tracker_navigation_visible_with_other_users_applications(self):
         self.seed()
         self.conn.execute("INSERT INTO users(id,name,email,resume_text) VALUES(2,'Other','two@example.test','Resume')")
         self.conn.execute("""INSERT INTO applications(user_id,title,company_name,status,created_at,updated_at)
@@ -80,14 +80,14 @@ class DashboardTests(unittest.TestCase):
         self.conn.commit()
         response = self.client.get('/')
         self.assertEqual(response.status_code, 200)
-        self.assertNotIn(b'>Tracker</a>', response.data)
+        self.assertIn(b'>Tracker</a>', response.data)
 
-    def test_tracker_navigation_hidden_when_signed_out(self):
+    def test_tracker_navigation_visible_when_signed_out(self):
         for path in ('/', '/login', '/register'):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
-                self.assertNotIn(b'>Tracker</a>', response.data)
+                self.assertIn(b'>Tracker</a>', response.data)
 
     def test_saved_matches_are_rendered_safely_without_writes(self):
         self.seed()

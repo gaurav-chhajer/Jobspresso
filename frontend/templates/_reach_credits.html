@@ -1,0 +1,18 @@
+{% macro meter(reveals, searches) %}
+<div class="rc-meter" aria-label="Reach Out credits">
+  <label>Email reveals <b>{{ reveals }}</b><progress max="{{ [reveals, 5]|max }}" value="{{ reveals }}"></progress></label>
+  <label>Company searches <b>{{ searches }}</b><progress max="{{ [searches, 1]|max }}" value="{{ searches }}"></progress></label>
+  <a class="btn" href="{{ url_for('reach_out_plans') }}">Get more credits</a>
+</div>
+{% endmacro %}
+{% macro popup() %}
+<dialog class="rc-pop" id="rc-pop" aria-labelledby="rc-pop-title">
+  <h2 id="rc-pop-title">You're out of credits</h2>
+  <p>Free credits are one-time and don't reset. Pack credits carry forward.</p>
+  <p><strong>₹200</strong> · 50 email reveals, 10 company searches</p>
+  <p><strong>₹300</strong> · 100 email reveals, 20 company searches</p>
+  <p>Emails you have already revealed stay available.</p>
+  <a class="btn p" href="{{ url_for('reach_out_plans') }}">See email packs</a>
+  <form method="dialog"><button class="btn ghost">Not now</button></form>
+</dialog>
+{% endmacro %}

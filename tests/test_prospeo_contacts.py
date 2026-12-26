@@ -37,7 +37,70 @@ def response(status, value):
 
 
 class ProspeoTests(unittest.TestCase):
-    def run_lookup(self, records=None, enriched=None, credits=100):
+    def test_second_key_is_used_only_for_rate_limit_and_retained_for_this_lookup(self):
+        for stage in ('account-information', 'search-person', 'enrich-person'):
+            calls = []
+            limited = False
+            def api(endpoint, key, payload=None):
+                nonlocal limited
+                calls.append((endpoint, key, payload))
+                if endpoint == stage and key == 'primary-fixture' and not limited:
+                    limited = True
+                    raise prospeo.ProspeoError('prospeo_rate_limit')
+                if endpoint == 'account-information':
+                    return ACCOUNT
+                if endpoint == 'search-person':
+                    return {'error': False, 'results': [record(1), record(2)]}
+                return record(int(payload['data']['person_id'][-1]))
+            with self.subTest(stage=stage), patch.dict(os.environ, {'PROSPEO_API_KEY_2': 'secondary-fixture'}), \
+                    patch.object(prospeo, 'request_data', side_effect=api), patch.object(prospeo.time, 'sleep'):
+                self.assertEqual(len(prospeo.contacts('Alpha', 'primary-fixture', discovery.hiring_role,
+                    discovery.usable_person_address, logging.getLogger(__name__))), 2)
+            first_secondary = next(i for i, call in enumerate(calls) if call[1] == 'secondary-fixture')
+            self.assertTrue(all(call[1] == 'secondary-fixture' for call in calls[first_secondary:]))
+            self.assertEqual(sum(endpoint == 'search-person' for endpoint, _, _ in calls),
+                             2 if stage == 'search-person' else 1)
+
+    def test_switch_preserves_previously_revealed_people_and_does_not_restart_search(self):
+        limited = prospeo.ProspeoError('prospeo_rate_limit')
+        with patch.dict(os.environ, {'PROSPEO_API_KEY_2': 'secondary-fixture'}), \
+                patch.object(prospeo, 'request_data', side_effect=[ACCOUNT,
+                    {'error': False, 'results': [record(1), record(2)]}, record(1), limited, ACCOUNT, record(2)]) as api, \
+                patch.object(prospeo.time, 'sleep'):
+            contacts = prospeo.contacts('Alpha', 'primary-fixture', discovery.hiring_role,
+                                      discovery.usable_person_address, logging.getLogger(__name__))
+        self.assertEqual(len(contacts), 2)
+        self.assertEqual(sum(c.args[0] == 'search-person' for c in api.call_args_list), 1)
+        self.assertEqual(api.call_args_list[3].args[2], api.call_args_list[5].args[2])
+
+    def test_switch_is_bounded_and_does_not_apply_to_other_failures(self):
+        for error in (prospeo.ProspeoError('prospeo_authentication'),
+                      prospeo.ProspeoError('prospeo_credits_exhausted'), requests.Timeout()):
+            with self.subTest(error=str(error)), patch.dict(os.environ, {'PROSPEO_API_KEY_2': 'secondary-fixture'}), \
+                    patch.object(prospeo, 'request_data', side_effect=error) as api:
+                with self.assertRaises(type(error)):
+                    prospeo.contacts('Alpha', 'primary-fixture', discovery.hiring_role,
+                                     discovery.usable_person_address, logging.getLogger(__name__))
+                api.assert_called_once()
+        for secondary, expected_calls in (('', 1), ('primary-fixture', 1), ('secondary-fixture', 2)):
+            with self.subTest(secondary=secondary), patch.dict(os.environ, {'PROSPEO_API_KEY_2': secondary}), \
+                    patch.object(prospeo, 'request_data', side_effect=prospeo.ProspeoError('prospeo_rate_limit')) as api:
+                with self.assertRaisesRegex(prospeo.ProspeoError, 'prospeo_rate_limit'):
+                    prospeo.contacts('Alpha', 'primary-fixture', discovery.hiring_role,
+                                     discovery.usable_person_address, logging.getLogger(__name__))
+                self.assertEqual(api.call_count, expected_calls)
+
+    def test_second_key_plan_is_checked_before_repeating_search(self):
+        with patch.dict(os.environ, {'PROSPEO_API_KEY_2': 'secondary-fixture'}), \
+                patch.object(prospeo, 'request_data', side_effect=[ACCOUNT,
+                    prospeo.ProspeoError('prospeo_rate_limit'),
+                    {'error': False, 'response': {'current_plan': 'PAID', 'remaining_credits': 100}}]) as api:
+            with self.assertRaisesRegex(prospeo.ProspeoError, 'free_plan_required'):
+                prospeo.contacts('Alpha', 'primary-fixture', discovery.hiring_role,
+                                 discovery.usable_person_address, logging.getLogger(__name__))
+            self.assertEqual(api.call_count, 3)
+
+    def run_lookup(self, records=None, enriched=None, credits=100, company='Alpha'):
         records = [record()] if records is None else records
         enriched = records if enriched is None else enriched
         account = copy.deepcopy(ACCOUNT)
@@ -45,7 +108,7 @@ class ProspeoTests(unittest.TestCase):
         with patch.object(prospeo, 'request_data', side_effect=[
                 account, {'error': False, 'results': records}, *enriched]) as api, \
                 patch.object(prospeo.time, 'sleep') as sleep:
-            contacts = prospeo.contacts('Alpha', 'private-fixture', discovery.hiring_role,
+            contacts = prospeo.contacts(company, 'private-fixture', discovery.hiring_role,
                                        discovery.usable_person_address, logging.getLogger(__name__))
         return contacts, api, sleep
 
@@ -96,6 +159,42 @@ class ProspeoTests(unittest.TestCase):
         enriched['company']['email_tech']['domain'] = 'mail-alpha.example'
         enriched['person']['email']['email'] = 'priya@mail-alpha.example'
         self.assertEqual(len(self.run_lookup(enriched=[enriched])[0]), 1)
+
+    def test_nielseniq_verified_niq_domain_is_accepted_with_alias_evidence(self):
+        person = record()
+        person['company'].update(name='NielsenIQ', domain='nielseniq.com', email_tech={'domain': 'nielseniq.com'})
+        person['person']['email']['email'] = 'priya@niq.com'
+        contacts, _, _ = self.run_lookup(records=[person], company='NielsenIQ')
+        self.assertEqual(len(contacts), 1)
+        self.assertIn('Approved NielsenIQ alternate email domain: niq.com', contacts[0]['evidence'])
+
+    def test_nielseniq_alias_does_not_accept_other_domains_or_companies(self):
+        for company, employer_domain, email_domain in (
+                ('Alpha', 'nielseniq.com', 'niq.com'),
+                ('NielsenIQ', 'other.example', 'niq.com'),
+                ('NielsenIQ', 'nielseniq.com', 'notniq.com'),
+                ('NielsenIQ', 'nielseniq.com', 'niq.com.other.example'),
+                ('NielsenIQ', 'nielseniq.com', 'sub.niq.com')):
+            person = record()
+            person['company'].update(name=company, domain=employer_domain, email_tech={'domain': employer_domain})
+            person['person']['email']['email'] = 'priya@' + email_domain
+            with self.subTest(company=company, email_domain=email_domain):
+                self.assertEqual(self.run_lookup(records=[person], company=company)[0], [])
+
+    def test_nielseniq_alias_still_requires_verified_named_current_hiring_contact(self):
+        for field, value in (('status', 'UNAVAILABLE'), ('revealed', False),
+                             ('verification_method', 'UNKNOWN'), ('email', 'careers@niq.com')):
+            person = record()
+            person['company'].update(name='NielsenIQ', domain='nielseniq.com', email_tech={'domain': 'nielseniq.com'})
+            person['person']['email']['email'] = 'priya@niq.com'
+            person['person']['email'][field] = value
+            with self.subTest(field=field):
+                self.assertEqual(self.run_lookup(records=[person], company='NielsenIQ')[0], [])
+        for role in ('Former Recruiter', 'Grievance Officer'):
+            person = record(role=role)
+            person['company'].update(name='NielsenIQ', domain='nielseniq.com', email_tech={'domain': 'nielseniq.com'})
+            person['person']['email']['email'] = 'priya@niq.com'
+            self.assertEqual(self.run_lookup(records=[person], company='NielsenIQ')[0], [])
 
     def test_ambiguous_companies_do_not_reveal_addresses(self):
         other = record(2)
@@ -200,7 +299,7 @@ class ProspeoAdminTests(unittest.TestCase):
     seed_user = test_contact_discovery.AdminContactTests.seed_user
     post = test_contact_discovery.AdminContactTests.post
 
-    def test_company_cache_reused_and_non_admin_denied_before_provider_call(self):
+    def test_company_cache_reused_for_signed_in_users(self):
         with self.conn:
             self.conn.execute('UPDATE jobs SET company_id=1 WHERE id=2')
         contact = dict(test_contact_discovery.CONTACT, source_url=prospeo.SOURCE_URL,
@@ -210,12 +309,13 @@ class ProspeoAdminTests(unittest.TestCase):
             self.post('/jobs/1/reach-out/contacts', {'retry': 'yes'})
             self.post('/jobs/2/reach-out/contacts', {'retry': 'yes'})
             provider.assert_called_once()
-            page = self.client.get('/jobs/2/reach-out')
+            page = self.client.get('/admin/jobs/2/contact-preview')
             self.assertIn(b'Prospeo verification:', page.data)
             self.assertIn(b"provider's verification method", page.data)
             with self.conn:
                 self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
-            self.assertEqual(self.client.get('/jobs/1/reach-out').status_code, 403)
+            self.assertEqual(self.client.get('/admin/jobs/1/contact-preview').status_code, 403)
+            self.assertEqual(self.client.get('/jobs/1/reach-out').status_code, 200)
             self.assertEqual(self.post('/jobs/1/reach-out/contacts', {}).status_code, 403)
             provider.assert_called_once()
 
@@ -225,7 +325,7 @@ class ProspeoAdminTests(unittest.TestCase):
             self.post('/jobs/1/reach-out/contacts', {})
         self.assertEqual(self.conn.execute('SELECT error_code FROM company_contact_searches').fetchone()[0],
                          'prospeo_credits_exhausted')
-        self.assertIn(b'insufficient free credits', self.client.get('/jobs/1/reach-out').data)
+        self.assertIn(b'insufficient free credits', self.client.get('/admin/jobs/1/contact-preview').data)
         self.assertEqual(self.conn.execute('SELECT count(*) FROM company_contacts').fetchone()[0], 0)
 
 

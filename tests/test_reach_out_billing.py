@@ -1,0 +1,138 @@
+"""Offline Razorpay signature, renewal and Reach Out access tests."""
+
+import hmac
+import json
+import os
+import unittest
+from datetime import timedelta
+from unittest.mock import patch
+
+import requests
+
+from backend import accounts
+from backend.reach_out_billing import period
+from tests.test_admin_integration import AdminIntegrationTests, NOW
+
+
+BILLING_ENV = {
+    'RAZORPAY_KEY_ID': 'rzp_test_fixture',
+    'RAZORPAY_KEY_SECRET': 'test-api-signing-key',
+    'RAZORPAY_WEBHOOK_SECRET': 'test-webhook-signing-key',
+}
+
+
+class ReachOutBillingTests(unittest.TestCase):
+    seed_user = AdminIntegrationTests.seed_user
+    post = AdminIntegrationTests.post
+    second_user = AdminIntegrationTests.second_user
+
+    def setUp(self):
+        AdminIntegrationTests.setUp(self)
+        self.enterContext(patch.dict(os.environ, BILLING_ENV))
+        self.client.get('/reach-out/plans')
+
+    def api(self, url, payload):
+        with self.client.session_transaction() as session:
+            token = session['csrf']
+        return self.client.post(url, json=payload, headers={'X-CSRF-Token': token})
+
+    def seed_existing_subscription(self):
+        with self.conn:
+            self.conn.execute("""INSERT INTO reach_out_subscriptions
+                (id,user_id,plan_id,allowance,checkout_expires) VALUES ('sub_Test',1,'plan_Fifty',50,?)""",
+                (int((NOW + timedelta(minutes=30)).timestamp()),))
+
+    def webhook(self, event, *, valid=True):
+        data = json.dumps(event).encode()
+        signature = hmac.digest(BILLING_ENV['RAZORPAY_WEBHOOK_SECRET'].encode(), data, 'sha256').hex()
+        return self.app.test_client().post('/api/razorpay/webhook', data=data, content_type='application/json',
+                                           headers={'X-Razorpay-Signature': signature if valid else '0' * 64})
+
+    def charge(self, stamp, payment_id='pay_First', amount=20000):
+        return {'event': 'subscription.charged', 'payload': {
+            'subscription': {'entity': {
+                'id': 'sub_Test', 'plan_id': 'plan_Fifty', 'current_start': int(stamp.timestamp()),
+                'current_end': int((stamp + timedelta(days=30)).timestamp()),
+            }},
+            'payment': {'entity': {'id': payment_id, 'amount': amount, 'status': 'captured', 'currency': 'INR'}},
+        }}
+
+    def test_new_subscriptions_are_disabled(self):
+        guest = self.app.test_client()
+        self.assertEqual(guest.post('/api/create-subscription', json={'tier': 50}).status_code, 401)
+        self.assertEqual(self.client.post('/api/create-subscription', json={'tier': 50}).status_code, 403)
+        with patch('backend.reach_out_billing.provider_call') as provider:
+            self.assertEqual(self.api('/api/create-subscription', {'tier': 50}).status_code, 410)
+            provider.assert_not_called()
+        page = self.client.get('/reach-out/plans')
+        self.assertNotIn(b'https://checkout.razorpay.com/v1/checkout.js', page.data)
+        self.assertNotIn(BILLING_ENV['RAZORPAY_KEY_SECRET'].encode(), page.data)
+
+    def test_provider_auth_and_timeout_are_safe(self):
+        self.seed_existing_subscription()
+        reply = requests.Response()
+        reply.status_code = 401
+        for error, status in ((requests.HTTPError(response=reply), 401), (requests.Timeout(), 500)):
+            with self.subTest(status=status), patch('backend.reach_out_billing.provider_call', side_effect=error):
+                self.assertEqual(self.api('/api/cancel-subscription', {}).status_code, status)
+        self.assertEqual(self.conn.execute('SELECT closed FROM reach_out_subscriptions').fetchone()[0], 0)
+
+    def test_signature_verification_is_owned_and_does_not_grant_allowance(self):
+        self.seed_existing_subscription()
+        payload = {'razorpay_subscription_id': 'sub_Test', 'razorpay_payment_id': 'pay_First',
+                   'razorpay_signature': '0' * 64}
+        self.assertEqual(self.api('/api/verify-payment', {}).status_code, 400)
+        self.assertEqual(self.api('/api/verify-payment', payload).status_code, 400)
+        payload['razorpay_signature'] = hmac.digest(
+            BILLING_ENV['RAZORPAY_KEY_SECRET'].encode(), b'pay_First|sub_Test', 'sha256').hex()
+        self.assertEqual(self.api('/api/verify-payment', payload).json, {'success': True})
+        self.second_user()
+        with self.conn:
+            self.conn.execute('UPDATE accounts SET email_verified=1 WHERE user_id=2')
+        with self.client.session_transaction() as session:
+            session['user_id'] = 2
+        self.assertEqual(self.api('/api/verify-payment', payload).status_code, 400)
+        self.assertEqual(period(self.conn, 1, NOW)[1], 5)
+
+    def test_paid_periods_are_granted_only_for_valid_captured_charges_and_renew(self):
+        self.seed_existing_subscription()
+        first = self.charge(NOW)
+        self.assertEqual(self.webhook(first, valid=False).status_code, 400)
+        self.assertEqual(self.webhook(self.charge(NOW, amount=100)).status_code, 400)
+        self.assertEqual(period(self.conn, 1, NOW)[1], 5)
+        self.assertEqual(self.webhook(first).status_code, 200)
+        self.assertEqual(self.webhook(first).status_code, 200)
+        first_period, allowance = period(self.conn, 1, NOW)
+        self.assertEqual(allowance, 50)
+        self.assertEqual(period(self.conn, 2, NOW)[1], 5)
+        renewal = NOW + timedelta(days=30)
+        self.assertEqual(period(self.conn, 1, renewal)[1], 5)
+        self.assertEqual(self.webhook(self.charge(renewal, 'pay_Second')).status_code, 200)
+        self.assertEqual(self.webhook(first).status_code, 200)
+        self.assertNotEqual(period(self.conn, 1, renewal)[0], first_period)
+        self.assertEqual(period(self.conn, 1, renewal)[1], 50)
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM reach_out_paid_periods').fetchone()[0], 2)
+
+    def test_cancellation_schedules_renewal_stop_and_preserves_paid_access(self):
+        self.seed_existing_subscription()
+        self.assertEqual(self.webhook(self.charge(NOW)).status_code, 200)
+        with patch('backend.reach_out_billing.provider_call', side_effect=[
+            {'status': 'active'}, {'status': 'active', 'has_scheduled_changes': True},
+        ]) as provider:
+            self.assertEqual(self.api('/api/cancel-subscription', {}).status_code, 200)
+        self.assertEqual(provider.call_args.args[-1], {'cancel_at_cycle_end': True})
+        with patch('backend.reach_out_billing.provider_call') as provider:
+            self.assertEqual(self.api('/api/cancel-subscription', {}).status_code, 200)
+            provider.assert_not_called()
+        self.assertEqual(self.webhook({'event': 'subscription.cancelled', 'payload': {
+            'subscription': {'entity': {'id': 'sub_Test'}},
+        }}).status_code, 200)
+        self.assertEqual(period(self.conn, 1, NOW)[1], 50)
+        self.assertEqual(period(self.conn, 1, NOW + timedelta(days=30))[1], 5)
+
+    def test_account_deletion_cannot_orphan_a_subscription(self):
+        self.seed_existing_subscription()
+        with self.conn:
+            self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
+        with self.assertRaisesRegex(ValueError, 'Cancel your Reach Out subscription'):
+            accounts.delete_user_data(self.conn, 1, self.database.parent)

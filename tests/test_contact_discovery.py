@@ -128,7 +128,7 @@ class AdminContactTests(unittest.TestCase):
         with patch('backend.contact_discovery.discover', side_effect=error):
             self.post('/jobs/1/reach-out/contacts', {})
         self.assertEqual(self.conn.execute('SELECT error_code FROM company_contact_searches').fetchone()[0], 'gemini_http_429')
-        page = self.client.get('/jobs/1/reach-out')
+        page = self.client.get('/admin/jobs/1/contact-preview')
         self.assertIn(b'quota or rate limit', page.data)
         self.assertNotIn(b'private provider detail', page.data)
 
@@ -136,7 +136,7 @@ class AdminContactTests(unittest.TestCase):
         with patch('backend.contact_discovery.discover', side_effect=ValueError('Contact lacks exact published evidence')):
             self.post('/jobs/1/reach-out/contacts', {})
         self.assertEqual(self.conn.execute('SELECT error_code FROM company_contact_searches').fetchone()[0], 'contact_evidence_rejected')
-        self.assertIn(b'failed the published-evidence checks', self.client.get('/jobs/1/reach-out').data)
+        self.assertIn(b'failed the published-evidence checks', self.client.get('/admin/jobs/1/contact-preview').data)
 
     def test_unrelated_older_contact_does_not_block_a_hiring_search(self):
         with self.conn:
@@ -153,10 +153,10 @@ class AdminContactTests(unittest.TestCase):
         with self.conn:
             self.conn.execute('UPDATE jobs SET company_id=1 WHERE id=2')
         with patch('backend.contact_discovery.discover', return_value=([CONTACT], 3)) as discover:
-            self.assertEqual(self.client.get('/jobs/1/reach-out').status_code, 200)
+            self.assertEqual(self.client.get('/admin/jobs/1/contact-preview').status_code, 200)
             discover.assert_not_called()
             self.assertEqual(self.post('/admin/jobs/1/contacts', {}).status_code, 302)
-            response = self.client.get('/jobs/2/reach-out')
+            response = self.client.get('/admin/jobs/2/contact-preview')
             self.assertIn(b'priya@alpha.example', response.data)
             self.post('/admin/jobs/2/contacts', {})
             discover.assert_called_once()
@@ -167,7 +167,7 @@ class AdminContactTests(unittest.TestCase):
             self.assertEqual(self.client.post('/admin/jobs/1/contacts').status_code, 403)
             with self.conn:
                 self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
-            self.assertEqual(self.client.get('/jobs/1/reach-out').status_code, 403)
+            self.assertEqual(self.client.get('/admin/jobs/1/contact-preview').status_code, 403)
             self.assertEqual(self.post('/admin/jobs/1/contacts', {}).status_code, 403)
             discover.assert_not_called()
 

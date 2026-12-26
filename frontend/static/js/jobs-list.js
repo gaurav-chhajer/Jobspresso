@@ -33,7 +33,6 @@
   rows.forEach((row, i) => { row.dataset.i = String(i); });
 
   const byBest = (a, b) => Number(a.dataset.i) - Number(b.dataset.i);
-  const byScore = (a, b) => Number(b.dataset.score) - Number(a.dataset.score) || byBest(a, b);
   const byNewest = (a, b) => (Date.parse(b.dataset.ts) || 0) - (Date.parse(a.dataset.ts) || 0) || byBest(a, b);
 
   function apply() {
@@ -42,7 +41,7 @@
     sections.forEach((section) => {
       const key = section.dataset.tierSection;
       const list = section.querySelector('[data-rows]');
-      const sorted = [...list.children].sort(sortSelect && sortSelect.value === 'newest' ? byNewest : sortSelect && sortSelect.value === 'best' ? byScore : byBest);
+      const sorted = [...list.children].sort(sortSelect && sortSelect.value === 'newest' ? byNewest : byBest);
       sorted.forEach((row) => list.appendChild(row));
       const matching = sorted.filter((row) => !q || row.dataset.text.includes(q));
       const limit = expanded.has(key) ? Infinity : LIMIT;
@@ -110,10 +109,7 @@
     pending = controller;
     const timeout = window.setTimeout(() => controller.abort(), 8000);
     panel.setAttribute('aria-busy', 'true');
-    panel.inert = true;
-    panel.scrollTop = 0;
-    if (!quiet && stacked.matches) panel.scrollIntoView({block: 'start'});
-    if (status) status.textContent = 'Loading selected match...';
+    if (status && !quiet) status.textContent = 'Loading selected match...';
     try {
       const response = await fetch(url.href, {signal: controller.signal, cache: 'no-store', redirect: 'error'});
       if (!response.ok) throw new Error('match_unavailable');
@@ -134,13 +130,12 @@
         if (status) status.textContent = 'Selected match updated.';
       }
     } catch (error) {
-      if (request !== sequence) return;
+      if (request !== sequence || quiet) return;
       if (status) status.textContent = 'Could not load the selected match. Previous details remain visible. Try again or reload to sign in.';
     } finally {
       window.clearTimeout(timeout);
       if (request === sequence) {
         panel.removeAttribute('aria-busy');
-        panel.inert = false;
         pending = null;
       }
     }
@@ -154,18 +149,11 @@
     select(new URL(link.href, window.location.href), true, false);
   });
   window.addEventListener('popstate', () => window.location.reload());
-  window.addEventListener('pagehide', () => {
-    sequence += 1;
-    if (pending) pending.abort();
-    pending = null;
-    panel.removeAttribute('aria-busy');
-    panel.inert = false;
-  });
 
   // On wide screens show the best match straight away so the side panel is never empty.
   // J / K and the Next role button step through the visible roles.
   function move(delta) {
-    const visible = [...root.querySelectorAll('[data-job-row]')].filter((row) => row.offsetParent !== null);
+    const visible = rows.filter((row) => row.offsetParent !== null);
     if (!visible.length) return;
     const current = visible.findIndex((row) => row.classList.contains('is-selected'));
     const target = visible[Math.max(0, Math.min(visible.length - 1, current < 0 ? 0 : current + delta))];

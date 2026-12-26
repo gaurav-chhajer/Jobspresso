@@ -1,8 +1,9 @@
 {% extends 'base.html' %}
 {% from 'macros.html' import score_ring, csrf %}
 {% block title %}Reach out &middot; Jobspresso{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-out.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-out.js') }}"></script>{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-credits.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-credits.js') }}"></script><link rel="stylesheet" href="{{ url_for('static', filename='css/reach-out.css') }}"><script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/reach-out.js') }}"></script>{% endblock %}
 {% block content %}
+{% import '_reach_credits.html' as rc %}
 {% set role = reach_data.job %}{% set company = reach_data.company %}
 <div class="ro" id="ro" data-csrf="{{ csrf_token() }}">
 <div class="ro-head"><div><p class="ro-crumb"><a href="{{ reach_data.jobsUrl }}">Jobs</a> / {{ role.title }} / Reach out</p><h1>Reach out at {{ company.name }}</h1></div>
@@ -12,11 +13,33 @@
 <section class="ro-panel" id="ro-choose" aria-labelledby="ro-choose-h">
 <h2 class="visually-hidden" id="ro-choose-h" tabindex="-1" data-focus>Choose people to contact</h2>
 <div class="ro-grid"><aside class="ro-side">
+{% if not legacy %}{{ rc.meter(reveal_remaining, search_remaining) }}{% endif %}
 <div class="ro-card ro-ctx"><div class="ro-ctx-top">{% if role.score is not none %}{{ score_ring(role.score) }}{% endif %}<div><p class="ro-strong">{{ role.title }}</p><p class="ro-m">{{ company.name }}{% if role.location %} &middot; {{ role.location }}{% endif %}</p></div></div>
 <p class="ro-lbl">DRAFT CONTEXT</p><p class="ro-m">Your saved resume and this job description</p>{% if role.postingUrl %}<a href="{{ role.postingUrl }}" target="_blank" rel="noopener noreferrer">View job posting</a>{% endif %}</div>
 <div class="ro-card ro-ctx"><p class="ro-lbl">CONTACT SOURCES</p><p class="ro-m">Publicly found emails include supporting page evidence. Prospeo results include the provider's verification method and current employer record. Review each person's current role before using their address.</p></div>
 </aside><div class="ro-card ro-list">
-{% if not reach_data.contacts %}{% include 'admin_contacts.html' %}{% else %}
+{% if legacy and not reach_data.contacts %}{% include 'admin_contacts.html' %}{% endif %}
+{% if not legacy %}
+{% if not searched and search_remaining %}
+<form method="post" action="{{ url_for('reach_out_search', job_id=job.id) }}" data-reach-out-action>
+{{ csrf() }}<button class="btn p" type="submit">Search company</button>
+</form>
+{% elif not searched %}
+<p>You have used all your company searches.</p>
+<button class="btn p" type="button" data-open-packs>Get more searches</button>
+{% elif not candidates %}
+<p>No matching hiring contacts were found. No email reveal credit was used.</p>
+{% endif %}
+{% for candidate in candidates %}
+{% if not candidate.revealed %}
+<form class="rc-row" method="post" action="{{ url_for('reach_out_reveal', job_id=job.id, candidate_id=candidate.id) }}" data-reach-out-action>
+  {{ csrf() }}<span class="rc-av" aria-hidden="true">{{ candidate.name[:1] }}</span><span><strong>{{ candidate.name }}</strong><br>{{ candidate.role }}</span>
+  {% if reveal_remaining %}<button class="btn" type="submit">Reveal email · 1 credit</button>{% else %}<button class="btn" type="button" data-open-packs>Reveal email · 1 credit</button>{% endif %}
+</form>
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if reach_data.contacts %}
 <div class="ro-tools"><div class="ro-tabs" id="ro-tabs" role="group" aria-label="Filter people"></div><label class="visually-hidden" for="ro-q">Search people</label><input class="ro-in ro-q" id="ro-q" type="search" maxlength="100" placeholder="Search name, title or email"></div>
 <div id="ro-people"></div><div class="ro-foot"><span><b id="ro-count">0 selected</b><span class="ro-m"> &middot; a separate draft for each person</span></span><button class="btn p" id="ro-start" type="button" disabled>Select people to write to</button></div>
 {% endif %}
@@ -37,4 +60,5 @@
 <section class="ro-panel" id="ro-review" aria-labelledby="ro-review-h" hidden>
 <h2 id="ro-review-h" tabindex="-1" data-focus>Review email drafts</h2><div class="ro-grid is-compose"><div class="ro-card ro-prev"><div class="ro-tabs ro-tabs-line" id="ro-rtabs" role="group" aria-label="Choose a draft"></div><div class="ro-prev-head"><p>To <span id="ro-r-to"></span></p><p class="ro-strong" id="ro-r-subject"></p></div><div class="ro-prev-body ro-pre" id="ro-r-body"></div><div class="ro-prev-foot"><button class="btn ghost" id="ro-r-edit" type="button">Edit this email</button><button class="btn p" id="ro-r-copy" type="button">Copy email draft</button></div></div><aside class="ro-side"><div class="ro-card ro-ctx"><p class="ro-lbl">SAVED CONTACT EVIDENCE</p><a id="ro-r-source" target="_blank" rel="noopener noreferrer">Source record</a><p class="ro-m" id="ro-r-evidence"></p></div><button class="btn ghost" id="ro-back-edit" type="button">Back to edit</button></aside></div>
 </section></div><script type="application/json" id="reach-data">{{ reach_data|tojson }}</script>
+{{ rc.popup() }}
 {% endblock %}

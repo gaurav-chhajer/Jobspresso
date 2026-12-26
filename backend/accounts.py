@@ -73,6 +73,8 @@ def delete_user_data(conn, user_id, upload_dir, *, actor_id=None, now=None):
     email = account["email"]
     with conn:
         conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT 1 FROM reach_out_subscriptions WHERE user_id=? AND closed=0', (user_id,)).fetchone():
+            raise ValueError('Cancel your Reach Out subscription and wait for it to end before deleting this account.')
         protected = conn.execute('SELECT is_admin FROM accounts WHERE user_id=?', (user_id,)).fetchone()
         if protected and protected[0] and not conn.execute('''SELECT 1 FROM accounts a JOIN users u ON u.id=a.user_id
                 WHERE a.is_admin=1 AND a.email_verified=1 AND u.active=1 AND a.user_id<>? LIMIT 1''', (user_id,)).fetchone():

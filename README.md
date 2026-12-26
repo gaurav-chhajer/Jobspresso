@@ -2041,10 +2041,19 @@ verified listing/eligible/saved counts and failures. Registration alone is not
 proof of successful fetching or scoring.
 
 
+## Reach Out packs
+
+Signed-in users start with five email reveals and one company search. An
+administrator grants a 50-reveal or 100-reveal pack after verifying the captured
+payment, amount and buyer in Razorpay. Configure the reusable payment pages
+through the two `RAZORPAY_REACH_OUT_*_PAYMENT_LINK` settings. Apply migrations
+`077_reach_out_billing.sql` and `078_reach_out_email_packs.sql` after taking a
+verified backup. The host uses its private `PROSPEO_API_KEY` for this flow.
+
 ## Admin Reach Out
 
-The Jobs detail card is visible only to administrators. A click reuses saved
-company contacts or queues a lookup for the authenticated PC worker. Run
+The separate administrator contact preview reuses saved company contacts or
+queues a lookup for the authenticated PC worker. Run
 `python -B -m scripts.run_contact_worker` with the existing private HTTPS site
 origin, worker credential and `PROSPEO_API_KEY` in the PC's `.env`. The host keeps
 the authoritative contacts database; the Prospeo key stays on the PC. Claims use
@@ -2064,9 +2073,8 @@ edited drafts on the open page. Copy drafts before signing in and reloading.
 Only named, provider-verified work addresses with supported current hiring roles
 are accepted. Generic/masked addresses and unrelated roles are excluded. Provider
 verification and employer records are stored as evidence, not represented as fetched
-public quotations. Empty category tabs and provider badges are hidden. The feature
-remains restricted to internal admin evaluation; public redistribution is not
-included in Prospeo's standard license.
+public quotations. Empty category tabs and provider badges are hidden. Use
+provider credentials that are authorized for the users of each flow.
 
 ### Resume relevance shortlist
 

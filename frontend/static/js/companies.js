@@ -8,7 +8,6 @@
     const input = document.getElementById("company-search");
     const status = document.getElementById("company-search-status");
     const next = document.getElementById("company-view-more");
-    const previous = document.getElementById("company-view-previous");
     const form = grid.closest("form");
     const selected = new Set();
     for (const checkbox of grid.querySelectorAll("input[type=checkbox]")) {
@@ -59,7 +58,7 @@
         if (controller) controller.abort();
         controller = new AbortController();
         failed = false;
-        next.disabled = previous.disabled = true;
+        next.disabled = true;
         grid.setAttribute("aria-busy", "true");
         status.textContent = "Searching companies… Your selections are retained.";
         try {
@@ -83,7 +82,9 @@
             page = data.page;
             pages = data.pages;
             if (data.items.length) {
-                grid.replaceChildren(...data.items.map(row));
+                const items = data.items.map(row);
+                if (page === 1) grid.replaceChildren(...items);
+                else grid.append(...items);
                 const start = (page - 1) * 12 + 1;
                 status.textContent = "Showing " + start.toLocaleString() + "–" +
                     (start + data.items.length - 1).toLocaleString() + " of " +
@@ -94,9 +95,9 @@
                 grid.replaceChildren(empty);
                 status.textContent = "No companies found. " + selected.size + " selected companies are retained.";
             }
-            previous.hidden = page <= 1;
-            next.hidden = page >= pages;
-            next.textContent = "Next";
+            next.hidden = pages <= 1;
+            next.textContent = page >= pages ? "View fewer" : "View more";
+            next.setAttribute("aria-expanded", String(page >= pages));
         } catch (error) {
             if (current !== generation || error.name === "AbortError") return;
             failed = true;
@@ -105,7 +106,7 @@
             next.textContent = "Retry";
         } finally {
             if (current === generation) {
-                next.disabled = previous.disabled = false;
+                next.disabled = false;
                 grid.setAttribute("aria-busy", "false");
             }
         }
@@ -135,8 +136,10 @@
             load(1);
         }
     });
-    next.addEventListener("click", () => load(failed ? requestedPage : page + 1));
-    previous.addEventListener("click", () => load(Math.max(1, page - 1)));
+    next.addEventListener("click", () => {
+        if (failed) load(requestedPage);
+        else load(page >= pages ? 1 : page + 1);
+    });
     form.addEventListener("submit", syncSelection);
     window.addEventListener("pagehide", () => {
         clearTimeout(timer);

@@ -1,6 +1,7 @@
 """Admin pilot: bounded Prospeo Free lookups of verified hiring contacts."""
 
 import json
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -120,9 +121,64 @@ def identity(record, company, hiring_role):
     return person, employer
 
 
-def contacts(company, key, hiring_role, usable_address, logger):
-    remaining = account(key)
-    result = request_data('search-person', key, {'page': 1, 'filters': {
+def contacts(company, key, hiring_role, usable_address, logger, *, person_name=None, key_state=None,
+             max_contacts=MAX_CONTACTS, exclude_names=(), check_active=None, stop=None):
+    if type(max_contacts) is not int or not 1 <= max_contacts <= MAX_CONTACTS:
+        raise ValueError('Invalid contact verification budget')
+    if (not isinstance(exclude_names, (tuple, list)) or len(exclude_names) > MAX_CONTACTS
+            or any(not bounded_text(name, 150) for name in exclude_names)):
+        raise ValueError('Invalid excluded contact names')
+    excluded = {name.casefold() for name in exclude_names}
+    active_key = key_state.get('active_key', key) if key_state is not None else key
+    secondary = os.environ.get('PROSPEO_API_KEY_2', '').strip()
+    secondary_available = bool(secondary and secondary != active_key)
+    remaining = 0
+
+    def switch_after_rate_limit(error):
+        nonlocal active_key, secondary_available, remaining
+        if str(error) != 'prospeo_rate_limit' or not secondary_available:
+            raise error
+        secondary_available = False
+        active_key = secondary
+        if key_state is not None:
+            key_state['active_key'] = active_key
+        logger.warning('Prospeo rate limit reached; switching this lookup to configured key slot 2')
+        # Every key must independently satisfy the Free-plan and credit checks.
+        if check_active is not None:
+            check_active()
+        remaining = account(active_key)
+
+    if check_active is not None:
+        check_active()
+    try:
+        remaining = account(active_key)
+    except ProspeoError as error:
+        switch_after_rate_limit(error)
+
+    def lookup_request(endpoint, payload):
+        if check_active is not None:
+            check_active()
+        try:
+            return request_data(endpoint, active_key, payload)
+        except ProspeoError as error:
+            switch_after_rate_limit(error)
+            # Retry only the rejected request, preserving earlier accepted people.
+            if check_active is not None:
+                check_active()
+            return request_data(endpoint, active_key, payload)
+
+    if person_name is not None:
+        if (not bounded_text(person_name, 150) or len(person_name.split()) < 2
+                or any(character in person_name for character in '*?@')):
+            raise ValueError('Invalid person verification name')
+        enriched = lookup_request('enrich-person', {'only_verified_email': True,
+            'enrich_mobile': False, 'data': {'full_name': person_name, 'company_name': company}})
+        contact = confirmed_contact(enriched, company, hiring_role, usable_address)
+        if contact and contact['name'].casefold() == person_name.strip().casefold():
+            return [contact]
+        return []
+
+    result = lookup_request('search-person', {'page': 1, 'filters': {
         'company': {'names': {'include': [company]}},
         'person_job_title': {'include': SEARCH_TITLES, 'match_mode': 'CONTAINS'},
         'person_contact_details': {'email': ['VERIFIED']}}})
@@ -141,16 +197,20 @@ def contacts(company, key, hiring_role, usable_address, logger):
     checked, seen, revealed = [], set(), set()
     attempts = 0
     for person, employer in candidates:
-        if attempts >= min(MAX_CONTACTS, remaining - 1):
+        if attempts >= min(max_contacts, remaining - 1):
             break
         person_id = person['person_id']
-        if person_id in revealed:
+        if person_id in revealed or person['full_name'].casefold() in excluded:
             continue
         revealed.add(person_id)
         if attempts:
-            time.sleep(ENRICH_INTERVAL_SECONDS)
+            if stop is not None:
+                if stop.wait(ENRICH_INTERVAL_SECONDS):
+                    raise InterruptedError('Contact research shutdown requested')
+            else:
+                time.sleep(ENRICH_INTERVAL_SECONDS)
         attempts += 1
-        enriched = request_data('enrich-person', key, {'only_verified_email': True,
+        enriched = lookup_request('enrich-person', {'only_verified_email': True,
             'enrich_mobile': False, 'data': {'person_id': person_id}})
         if enriched is None:
             continue
@@ -161,28 +221,47 @@ def contacts(company, key, hiring_role, usable_address, logger):
         if (current['person_id'] != person_id or current_employer['company_id'] != employer['company_id']
                 or current['full_name'].casefold() != person['full_name'].casefold()):
             continue
-        email = current.get('email')
-        if (not isinstance(email, dict) or email.get('status') != 'VERIFIED'
-                or email.get('revealed') is not True
-                or email.get('verification_method') not in ('SMTP', 'BOUNCEBAN')
-                or not usable_address(email.get('email'))):
+        contact = confirmed_contact(enriched, company, hiring_role, usable_address)
+        if contact is None or contact['email'] in seen:
             continue
-        address = email['email'].lower()
-        email_tech = current_employer.get('email_tech')
-        domain = email_tech.get('domain') if isinstance(email_tech, dict) else None
-        domain = domain or current_employer.get('domain')
-        if (not bounded_text(domain, 253) or address.rsplit('@', 1)[-1] != domain.casefold()
-                or domain.casefold() in ('gmail.com', 'outlook.com', 'yahoo.com', 'hotmail.com',
-                                         'proton.me', 'protonmail.com') or address in seen):
-            continue
-        seen.add(address)
-        evidence = (EVIDENCE_PREFIX + 'VERIFIED; method: ' + email['verification_method']
-                    + '. Current employer reported by Prospeo: ' + current_employer['name']
-                    + '. Current role: ' + current['current_job_title']
-                    + '. Person ID: ' + person_id + '. Company ID: ' + employer['company_id']
-                    + '. Provider record, not an independently fetched public email quotation.')
-        checked.append(dict(name=current['full_name'].strip(), role=current['current_job_title'].strip(),
-                            email=address, source_url=SOURCE_URL, evidence=evidence))
+        seen.add(contact['email'])
+        checked.append(contact)
     logger.info('Prospeo contact lookup completed (candidates=%s reveals=%s accepted=%s)',
                 len(candidates), attempts, len(checked))
     return checked
+
+
+def confirmed_contact(record, company, hiring_role, usable_address):
+    """Apply the same employer, current-role and email checks to either enrichment path."""
+    pair = identity(record, company, hiring_role)
+    if not pair:
+        return None
+    current, current_employer = pair
+    email = current.get('email')
+    if (not isinstance(email, dict) or email.get('status') != 'VERIFIED'
+                or email.get('revealed') is not True
+                or email.get('verification_method') not in ('SMTP', 'BOUNCEBAN')
+                or not usable_address(email.get('email'))):
+        return None
+    address = email['email'].lower()
+    email_tech = current_employer.get('email_tech')
+    domain = email_tech.get('domain') if isinstance(email_tech, dict) else None
+    domain = domain or current_employer.get('domain')
+    address_domain = address.rsplit('@', 1)[-1]
+        # Approved NielsenIQ-only alias: https://niq.com/ redirects to its official
+        # nielseniq.com site. Identity, employment and verification checks above apply.
+    nielseniq_alias = (company.casefold() == 'nielseniq' and isinstance(domain, str)
+                          and domain.casefold() == 'nielseniq.com' and address_domain == 'niq.com')
+    if (not bounded_text(domain, 253) or (address_domain != domain.casefold() and not nielseniq_alias)
+                or domain.casefold() in ('gmail.com', 'outlook.com', 'yahoo.com', 'hotmail.com',
+                                         'proton.me', 'protonmail.com')):
+        return None
+    evidence = (EVIDENCE_PREFIX + 'VERIFIED; method: ' + email['verification_method']
+                    + '. Current employer reported by Prospeo: ' + current_employer['name']
+                    + '. Current role: ' + current['current_job_title']
+                    + '. Person ID: ' + current['person_id'] + '. Company ID: ' + current_employer['company_id']
+                    + '. Provider record, not an independently fetched public email quotation.')
+    if nielseniq_alias:
+        evidence += ' Approved NielsenIQ alternate email domain: niq.com; official source: https://niq.com/.'
+    return dict(name=current['full_name'].strip(), role=current['current_job_title'].strip(),
+                email=address, source_url=SOURCE_URL, evidence=evidence)

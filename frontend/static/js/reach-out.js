@@ -7,6 +7,31 @@
   let data;
   try { data = JSON.parse(dataElement.textContent); }
   catch (error) { element('ro-live').textContent = 'The contact data could not be loaded. Reload this page.'; return; }
+  root.querySelectorAll('[data-reach-out-action]').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = form.querySelector('button');
+      const others = [...root.querySelectorAll('[data-reach-out-action] button[type="submit"]')];
+      others.forEach((item) => { item.disabled = true; });
+      const label = button.textContent;
+      button.textContent = 'Looking up…';
+      element('ro-live').textContent = 'Looking up the contact…';
+      try {
+        const response = await fetch(form.action, {method: 'POST', credentials: 'same-origin',
+          body: new FormData(form), signal: AbortSignal.timeout(40000)});
+        if (!response.ok) {
+          const result = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : {};
+          throw new Error(result.error || 'The request failed. Reload the page and try again.');
+        }
+        window.location.reload();
+      } catch (error) {
+        element('ro-live').textContent = error.message;
+        others.forEach((item) => { item.disabled = false; });
+        button.textContent = label;
+        if (/No verified email/.test(error.message)) button.replaceWith('No verified email · not charged');
+      }
+    });
+  });
   if (!data.contacts.length) return;
   const groups = [['founder', 'Founders'], ['talent', 'Talent acquisition'], ['team', 'Team members']];
   const selected = new Set();
@@ -118,7 +143,7 @@
       draft.subject = result.subject;
       draft.body = result.body;
       draft.generatedPurpose = purpose;
-    } catch (error) { draft.error = error.message + (draft.needsSignIn ? '' : ' You can retry or write your own draft.'); }
+    } catch (error) { draft.error = error.message + (draft.needsSignIn || /retry/i.test(error.message) ? '' : ' You can retry or write your own draft.'); }
     finally { window.clearTimeout(timer); pending.delete(contact.id); draft.loading = false; }
     if (step === 'write' && current().id === contact.id) renderCompose();
     if (step === 'review') renderReview();

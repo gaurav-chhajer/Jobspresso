@@ -1,5 +1,5 @@
 {% if search_state and search_state.status == 'running' and not stale %}
-<div class="ro-ctx"><p role="status">We're looking for confirmed hiring contacts at {{ reach_data.company.name }}. Refresh to check for results.</p><a class="btn" href="{{ url_for('admin.reach_out',job_id=job.id) }}">Refresh results</a></div>
+<div class="ro-ctx"><p role="status">We're looking for confirmed hiring contacts at {{ reach_data.company.name }}. Refresh to check for results.</p><a class="btn" href="{{ url_for('admin.reach_out_legacy',job_id=job.id) }}">Refresh results</a></div>
 {% else %}
 <form method="post" action="{{ url_for('admin.fetch_job_contacts',job_id=job.id) }}" class="ro-ctx">{{ csrf() }}<input type="hidden" name="retry" value="yes">
 {% if search_state and search_state.status == 'failed' %}<p role="alert">{{ search_failure_message or "We couldn't complete your contact search. Please try again." }}</p>

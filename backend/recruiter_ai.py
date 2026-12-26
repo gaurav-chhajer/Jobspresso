@@ -40,7 +40,10 @@ def generate(task, data, schema):
     candidate = candidates[0]
     if candidate.get('finishReason') != 'STOP':
         raise ValueError('AI response was incomplete or blocked')
-    parts = candidate.get('content',{}).get('parts')
+    content = candidate.get('content')
+    if not isinstance(content, dict):
+        raise ValueError('AI response requires candidate content')
+    parts = content.get('parts')
     if not isinstance(parts,list) or not parts or any(not isinstance(p,dict) or not isinstance(p.get('text'),str) for p in parts):
         raise ValueError('AI response requires JSON text')
     value = json.loads(''.join(p['text'] for p in parts))
