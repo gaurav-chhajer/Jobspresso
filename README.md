@@ -2047,8 +2047,18 @@ Signed-in users start with five email reveals and one company search. An
 administrator grants a 50-reveal or 100-reveal pack after verifying the captured
 payment, amount and buyer in Razorpay. Configure the reusable payment pages
 through the two `RAZORPAY_REACH_OUT_*_PAYMENT_LINK` settings. Apply migrations
-`077_reach_out_billing.sql` and `078_reach_out_email_packs.sql` after taking a
-verified backup. The host uses its private `PROSPEO_API_KEY` for this flow.
+`077_reach_out_billing.sql`, `078_reach_out_email_packs.sql`, and
+`079_reach_out_pc_lookups.sql` after taking a verified backup.
+
+Hosted company searches and email reveals run on the PC using
+`python -B -m scripts.run_contact_worker`. Configure the existing private HTTPS
+origin, worker credential, and `PROSPEO_API_KEY` in the PC's `.env`. Restart the
+PC worker on the same release after the hosted deployment. The hosted app
+reserves provider credits before a claim and records the user's credit when
+an eligible result is saved. Email addresses remain private until a reveal.
+An expired claim is never reassigned because the provider may have charged it.
+Keep the PC awake to process requests. The local development app can still
+call Prospeo directly.
 
 ## Admin Reach Out
 

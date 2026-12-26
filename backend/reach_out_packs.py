@@ -13,7 +13,12 @@ from backend.contact_discovery import hiring_role, usable_person_address
 PACKS = {50: (200, 10), 100: (300, 20)}
 FREE_REVEALS = 5
 FREE_SEARCHES = 1
+MAX_PROVIDER_CREDITS = 100
 WAITLIST_MESSAGE = 'Reach Out has reached its provider budget. Join the waitlist for more searches.'
+UNCHARGED_ERRORS = frozenset({
+    'prospeo_rate_limit', 'prospeo_authentication', 'prospeo_plan_required',
+    'prospeo_invalid_request', 'prospeo_invalid_datapoints',
+})
 
 
 def balances(conn, user_id, stamp):
@@ -40,7 +45,7 @@ def provider_lookup(conn, endpoint, payload):
     if not key:
         raise prospeo_contacts.ProspeoError('prospeo_not_configured')
     remaining = provider_budget(conn)
-    if remaining == 100:
+    if remaining == MAX_PROVIDER_CREDITS:
         account = prospeo_contacts.request_data('account-information', key).get('response')
         available = account.get('remaining_credits') if isinstance(account, dict) else None
         if type(available) is not int or available < 0:
@@ -57,8 +62,7 @@ def provider_lookup(conn, endpoint, payload):
         code = str(error)
         if code == 'prospeo_credits_exhausted':
             conn.execute('UPDATE reach_out_provider_budget SET remaining=0 WHERE id=1')
-        elif code in {'prospeo_rate_limit', 'prospeo_authentication', 'prospeo_plan_required',
-                      'prospeo_invalid_request', 'prospeo_invalid_datapoints'}:
+        elif code in UNCHARGED_ERRORS:
             conn.execute('UPDATE reach_out_provider_budget SET remaining=remaining+1 WHERE id=1')
         raise
     if result is None:
@@ -86,17 +90,22 @@ def email_already_revealed(conn, user_id, contact_id):
         WHERE r.user_id=? LIMIT 1''', (contact_id, user_id)).fetchone() is not None
 
 
-def search_people(conn, company):
-    result = provider_lookup(conn, 'search-person', {'page': 1, 'filters': {
-        'company': {'names': {'include': [company['name']]}},
+def search_payload(company_name):
+    return {'page': 1, 'filters': {
+        'company': {'names': {'include': [company_name]}},
         'person_job_title': {'include': prospeo_contacts.SEARCH_TITLES, 'match_mode': 'CONTAINS'},
         'person_contact_details': {'email': ['VERIFIED']},
-    }})
+    }}
+
+
+def reveal_payload(person_id):
+    return {'only_verified_email': True, 'enrich_mobile': False, 'data': {'person_id': person_id}}
+
+
+def search_people(result, company):
     records = [] if result is None else result.get('results')
     if not isinstance(records, list) or len(records) > 25:
         raise prospeo_contacts.ProspeoError('prospeo_invalid_response')
-    if result is not None and not records:
-        conn.execute('UPDATE reach_out_provider_budget SET remaining=remaining+1 WHERE id=1')
     candidates = {}
     employers = set()
     for record in records:
@@ -111,7 +120,39 @@ def search_people(conn, company):
     return candidates.values()
 
 
-def register_routes(app, connection, now):
+def save_search(conn, company_id, candidates, stamp):
+    conn.execute('INSERT INTO reach_out_person_searches VALUES (?,?)', (company_id, stamp.isoformat()))
+    conn.executemany('''INSERT INTO reach_out_person_candidates
+        (company_id,provider_person_id,name,role) VALUES (?,?,?,?)''', candidates)
+
+
+def save_reveal(conn, candidate, data, stamp):
+    person = data.get('person') if isinstance(data, dict) else None
+    if not isinstance(person, dict) or person.get('person_id') != candidate['provider_person_id']:
+        return None
+    contact = prospeo_contacts.confirmed_contact(data, candidate['company_name'], hiring_role, usable_person_address)
+    if not contact or contact['name'].casefold() != candidate['name'].strip().casefold():
+        return None
+    contact_id = conn.execute('''INSERT INTO company_contacts
+        (company_id,name,role,email,source_url,evidence,found_at) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(company_id,email) DO UPDATE SET name=excluded.name, role=excluded.role,
+            source_url=excluded.source_url, evidence=excluded.evidence, found_at=excluded.found_at
+        RETURNING id''', (candidate['company_id'], contact['name'], contact['role'], contact['email'],
+                          contact['source_url'], contact['evidence'], stamp.isoformat())).fetchone()[0]
+    conn.execute('UPDATE reach_out_person_candidates SET contact_id=? WHERE id=?',
+                 (contact_id, candidate['id']))
+    return contact_id
+
+
+def record_reveal(conn, user_id, candidate_id, contact_id):
+    known = email_already_revealed(conn, user_id, contact_id)
+    conn.execute('INSERT INTO reach_out_reveals VALUES (?,?,?) ON CONFLICT DO NOTHING',
+                 (user_id, candidate_id, int(not known)))
+
+
+def register_routes(app, connection, now, *, use_pc):
+    from backend import reach_out_pc
+
     @app.post('/jobs/<int:job_id>/reach-out/search')
     def reach_out_search(job_id):
         if not 0 < job_id <= 2147483647:
@@ -130,14 +171,16 @@ def register_routes(app, connection, now):
                 return jsonify(error='You have used all your company searches.', plans_url=url_for('reach_out_plans')), 429
             if not conn.execute('SELECT 1 FROM reach_out_person_searches WHERE company_id=?',
                                 (company['id'],)).fetchone():
+                if use_pc:
+                    return reach_out_pc.request_lookup(conn, user_id, company['id'], None)
                 try:
-                    candidates = search_people(conn, company)
+                    result = provider_lookup(conn, 'search-person', search_payload(company['name']))
+                    candidates = search_people(result, company)
                 except (prospeo_contacts.ProspeoError, requests.RequestException) as error:
                     return lookup_error(error)
-                conn.execute('INSERT INTO reach_out_person_searches VALUES (?,?)',
-                             (company['id'], now().isoformat()))
-                conn.executemany('''INSERT INTO reach_out_person_candidates
-                    (company_id,provider_person_id,name,role) VALUES (?,?,?,?)''', candidates)
+                if result is not None and not result['results']:
+                    conn.execute('UPDATE reach_out_provider_budget SET remaining=remaining+1 WHERE id=1')
+                save_search(conn, company['id'], candidates, now())
             conn.execute('INSERT INTO reach_out_search_use VALUES (?,?)', (user_id, company['id']))
         return jsonify(success=True)
 
@@ -165,29 +208,16 @@ def register_routes(app, connection, now):
             if not already_known and not balances(conn, user_id, now())[0]:
                 return jsonify(error='You are out of email reveal credits.', plans_url=url_for('reach_out_plans')), 429
             if contact_id is None:
+                if use_pc:
+                    return reach_out_pc.request_lookup(conn, user_id, candidate['company_id'], candidate_id)
                 try:
-                    data = provider_lookup(conn, 'enrich-person', {'only_verified_email': True,
-                        'enrich_mobile': False, 'data': {'person_id': candidate['provider_person_id']}})
+                    data = provider_lookup(conn, 'enrich-person', reveal_payload(candidate['provider_person_id']))
                 except (prospeo_contacts.ProspeoError, requests.RequestException) as error:
                     return lookup_error(error)
-                person = data.get('person') if isinstance(data, dict) else None
-                contact = None
-                if isinstance(person, dict) and person.get('person_id') == candidate['provider_person_id']:
-                    contact = prospeo_contacts.confirmed_contact(data, candidate['company_name'],
-                                                                 hiring_role, usable_person_address)
-                if not contact or contact['name'].casefold() != candidate['name'].strip().casefold():
+                contact_id = save_reveal(conn, candidate, data, now())
+                if contact_id is None:
                     return jsonify(error='No verified email was found. No reveal credit was used.'), 404
-                contact_id = conn.execute('''INSERT INTO company_contacts
-                    (company_id,name,role,email,source_url,evidence,found_at) VALUES (?,?,?,?,?,?,?)
-                    ON CONFLICT(company_id,email) DO UPDATE SET name=excluded.name, role=excluded.role,
-                        source_url=excluded.source_url, evidence=excluded.evidence, found_at=excluded.found_at
-                    RETURNING id''', (candidate['company_id'], contact['name'], contact['role'], contact['email'],
-                                       contact['source_url'], contact['evidence'], now().isoformat())).fetchone()[0]
-                conn.execute('UPDATE reach_out_person_candidates SET contact_id=? WHERE id=?',
-                             (contact_id, candidate_id))
-                already_known = already_known or email_already_revealed(conn, user_id, contact_id)
-            conn.execute('INSERT INTO reach_out_reveals VALUES (?,?,?) ON CONFLICT DO NOTHING',
-                         (user_id, candidate_id, int(not already_known)))
+            record_reveal(conn, user_id, candidate_id, contact_id)
         return jsonify(success=True)
 
     @app.post('/reach-out/waitlist')

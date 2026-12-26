@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import re
 import uuid
 
-from backend import prospeo_contacts
+from backend import prospeo_contacts, reach_out_pc
 
 
 LEASE = timedelta(minutes=15)
@@ -23,12 +23,17 @@ def register_routes(routes, connection):
     @routes.post('/contacts/claim')
     def claim_contacts():
         value = body()
-        if value:
-            raise ValueError('Contact claim takes an empty object')
+        packs = set(value) == {'packs'} and value['packs'] is True
+        if value and not packs:
+            raise ValueError('Invalid contact claim options')
         now = datetime.now(timezone.utc)
         conn = connection()
         with conn:
             conn.execute('BEGIN IMMEDIATE')
+            if packs:
+                task = reach_out_pc.claim(conn)
+                if task is not None:
+                    return {'task': task}
             row = conn.execute('''SELECT t.company_id,t.run_id,c.name FROM contact_discovery_tasks t
                 JOIN company_contact_searches s ON s.company_id=t.company_id AND s.run_id=t.run_id
                 JOIN companies c ON c.id=t.company_id WHERE s.status='running'
@@ -96,3 +101,5 @@ def register_routes(routes, connection):
                 WHERE company_id=? AND run_id=?''',
                 ('failed' if code else 'complete', stamp, code, company_id, value['run_id']))
         return {'saved': True, 'duplicate': False}
+
+    reach_out_pc.register_worker(routes, connection)

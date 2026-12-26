@@ -17,15 +17,31 @@
       button.textContent = 'Looking up…';
       element('ro-live').textContent = 'Looking up the contact…';
       try {
-        const response = await fetch(form.action, {method: 'POST', credentials: 'same-origin',
-          body: new FormData(form), signal: AbortSignal.timeout(40000)});
-        if (!response.ok) {
-          const result = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : {};
-          throw new Error(result.error || 'The request failed. Reload the page and try again.');
+        const body = new FormData(form);
+        const signal = AbortSignal.timeout(85000);
+        while (!signal.aborted) {
+          const response = await fetch(form.action, {method: 'POST', credentials: 'same-origin', body, signal});
+          if (response.status === 202) {
+            const { lookup_id } = await response.json();
+            if (typeof lookup_id !== 'string' || !/^[a-f0-9]{32}$/.test(lookup_id)) {
+              throw new Error('The lookup could not be checked. Reload the page and try again.');
+            }
+            body.set('lookup_id', lookup_id);
+            await new Promise(resolve => window.setTimeout(resolve, 2000));
+            continue;
+          }
+          if (!response.ok) {
+            const result = response.headers.get('Content-Type')?.includes('application/json') ? await response.json() : {};
+            throw new Error(result.error || 'The request failed. Reload the page and try again.');
+          }
+          window.location.reload();
+          return;
         }
-        window.location.reload();
+        throw signal.reason;
       } catch (error) {
-        element('ro-live').textContent = error.message;
+        element('ro-live').textContent = error.name === 'TimeoutError'
+          ? 'The lookup is taking longer than expected. Try again to check its status.'
+          : error.message;
         others.forEach((item) => { item.disabled = false; });
         button.textContent = label;
         if (/No verified email/.test(error.message)) button.replaceWith('No verified email · not charged');
