@@ -481,11 +481,11 @@ class WebFlowTests(unittest.TestCase):
                     self.assertRegex(response.data, rb'src="/static/js/preferences.js\?v=[a-f0-9]{16}"')
                     self.assertRegex(response.data, rb'href="/static/css/preferences.css\?v=[a-f0-9]{16}"')
                 elif route == "/jobs":
-                    self.assertEqual(response.data.count(b"<script"), 3)
+                    self.assertEqual(response.data.count(b"<script"), 4)
                     self.assertRegex(response.data, rb'src="/static/js/jobs-list.js\?v=[a-f0-9]{16}"')
                     self.assertIn("connect-src 'self'", policy)
                 else:
-                    self.assertEqual(response.data.count(b"<script"), 4)
+                    self.assertEqual(response.data.count(b"<script"), 3)
                 self.assertNotIn(b"Scheduled sending is not connected yet", response.data)
                 self.assertIn("default-src 'none'", response.headers["Content-Security-Policy"])
         self.assertEqual(before, self.database.read_bytes())
