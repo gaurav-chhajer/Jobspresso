@@ -12,7 +12,7 @@ from joserfc.errors import JoseError
 from joserfc.jwk import OctKey
 from requests.exceptions import RequestException
 
-from backend import accounts, pipeline_skeleton as pipeline
+from backend import accounts, cloudflare_proxy, pipeline_skeleton as pipeline
 from backend.hosting import site_origin
 
 STATE_SECONDS = 300
@@ -78,6 +78,9 @@ def register_routes(app, connection, now):
     if proxy_secret and not re.fullmatch(r"[a-f0-9]{64}", proxy_secret):
         raise ValueError("STUDENTCONNECT_NETLIFY_PROXY_SECRET must contain 64 lowercase hexadecimal characters")
     proxy_key = OctKey.import_key(proxy_secret.encode("ascii")) if proxy_secret else None
+    cloudflare_secret = os.environ.get("STUDENTCONNECT_CLOUDFLARE_PROXY_SECRET", "")
+    if cloudflare_secret and not cloudflare_proxy.valid_secret(cloudflare_secret):
+        raise ValueError("STUDENTCONNECT_CLOUDFLARE_PROXY_SECRET must contain 64 lowercase hexadecimal characters")
     if bool(client_id) != bool(client_secret):
         raise ValueError("Configure both Google client ID and client secret, or leave both empty")
     if any(value != value.strip() or len(value) > 1024 or any(ord(c) < 33 for c in value)
@@ -93,6 +96,11 @@ def register_routes(app, connection, now):
     routes = Blueprint("google_accounts", __name__)
 
     def callback_uri():
+        cloudflare_signature = request.headers.get(cloudflare_proxy.SIGNATURE_HEADER)
+        if cloudflare_signature is not None:
+            if not cloudflare_proxy.verify_signature(cloudflare_secret, cloudflare_signature, int(now().timestamp())):
+                raise ValueError("Invalid Cloudflare proxy signature")
+            return cloudflare_proxy.ORIGIN + CALLBACK_PATH
         signature = request.headers.get("x-nf-sign")
         if proxy_key is None or signature is None:
             return site_origin() + CALLBACK_PATH
