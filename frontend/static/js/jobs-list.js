@@ -125,7 +125,10 @@
       panel.scrollTop = 0;
       highlight(panel.dataset.jobId);
       if (!quiet) {
-        if (stacked.matches) panel.scrollIntoView({block: 'start'});
+        const panelTop = panel.getBoundingClientRect().top;
+        if (stacked.matches || panelTop < 0 || panelTop >= window.innerHeight) {
+          panel.scrollIntoView({block: 'start'});
+        }
         panel.focus({preventScroll: true});
         if (status) status.textContent = 'Selected match updated.';
       }
