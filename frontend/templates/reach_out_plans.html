@@ -26,13 +26,20 @@
   {% for tier, pack in packs.items() %}
   <div class="rc-pack">
   <h2>{{ tier }} email reveals</h2><span class="rc-price">₹{{ pack[0] }}</span><p>{{ pack[1] }} company searches</p>
-  {% if payment_links[tier] and not budget_exhausted %}
+  {% if automatic_checkout and not budget_exhausted %}
+  <form method="post" action="{{ url_for('reach_out_checkout') }}">
+    {{ csrf() }}<button class="btn p" type="submit" name="tier" value="{{ tier }}">Buy {{ tier }} emails</button>
+  </form>
+  {% elif payment_links[tier] and not budget_exhausted %}
   <a class="btn p" href="{{ payment_links[tier] }}" target="_blank" rel="noopener noreferrer">Buy {{ tier }} emails</a>
   {% endif %}
   </div>
   {% endfor %}
   </div>
-  {% if payment_links.values() | select | list and not budget_exhausted %}
+  {% if automatic_checkout and not budget_exhausted %}
+  {% if test_checkout %}<p>Razorpay Test Mode. These checkouts use test payments.</p>{% endif %}
+  <p>Credits are added to your account after Razorpay confirms payment.</p>
+  {% elif payment_links.values() | select | list and not budget_exhausted %}
   <p>Use the email on your Jobspresso account when paying. An administrator adds the pack after verifying your payment.</p>
   {% elif not budget_exhausted %}
   <p>Pack purchases are currently unavailable.</p>

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import requests
 
-from backend import accounts
+from backend import accounts, reach_out_packs
 from backend.reach_out_billing import period
 from tests.test_admin_integration import AdminIntegrationTests, NOW
 
@@ -67,6 +67,50 @@ class ReachOutBillingTests(unittest.TestCase):
         page = self.client.get('/reach-out/plans')
         self.assertNotIn(b'https://checkout.razorpay.com/v1/checkout.js', page.data)
         self.assertNotIn(BILLING_ENV['RAZORPAY_KEY_SECRET'].encode(), page.data)
+
+    def test_pack_checkout_fulfills_each_paid_link_once_for_its_owner(self):
+        self.second_user()
+        checkout = '/reach-out/checkout'
+        with patch('backend.reach_out_billing.provider_call') as provider:
+            self.assertEqual(self.client.post(checkout, data={'tier': '50'}).status_code, 403)
+            self.assertEqual(self.post(checkout, {'tier': '99'}).status_code, 400)
+            provider.assert_not_called()
+
+        for tier, amount in ((50, 20000), (100, 30000)):
+            link_id, payment_id = f'plink_Test{tier}', f'pay_Test{tier}'
+
+            def create_link(_method, _path, _key, _secret, payload):
+                self.assertEqual(payload['amount'], amount)
+                self.assertFalse(payload['accept_partial'])
+                return {'id': link_id, 'reference_id': payload['reference_id'],
+                        'short_url': f'https://rzp.io/rzp/fixture{tier}'}
+
+            with patch('backend.reach_out_billing.provider_call', side_effect=create_link):
+                response = self.post(checkout, {'tier': str(tier), 'user_id': '2'})
+            self.assertEqual(response.status_code, 303)
+            order = self.conn.execute('SELECT * FROM reach_out_pack_checkouts WHERE link_id=?',
+                                      (link_id,)).fetchone()
+            self.assertEqual(order['user_id'], 1)
+            payment = {'id': payment_id, 'amount': amount - 1, 'status': 'captured', 'currency': 'INR'}
+            event = {'event': 'payment_link.paid', 'payload': {
+                'payment_link': {'entity': {'id': link_id, 'reference_id': order['reference_id'],
+                    'status': 'paid', 'amount': amount, 'amount_paid': amount, 'currency': 'INR'}},
+                'payment': {'entity': payment},
+            }}
+            self.assertEqual(self.webhook(event, valid=False).status_code, 400)
+            self.assertEqual(self.webhook(event).status_code, 400)
+            payment['amount'] = amount
+            self.assertEqual(self.webhook(event).status_code, 200)
+            self.assertEqual(self.webhook(event).status_code, 200)
+
+        self.assertEqual(reach_out_packs.balances(self.conn, 1, NOW), (155, 31))
+        self.assertEqual(reach_out_packs.balances(self.conn, 2, NOW), (5, 1))
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM reach_out_pack_grants').fetchone()[0], 2)
+        with self.conn:
+            self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
+        with patch('backend.reach_out_billing.provider_call') as provider:
+            self.assertEqual(self.post(checkout, {'tier': '50'}).status_code, 503)
+            provider.assert_not_called()
 
     def test_provider_auth_and_timeout_are_safe(self):
         self.seed_existing_subscription()
