@@ -21,14 +21,19 @@
 {% if legacy and not reach_data.contacts %}{% include 'admin_contacts.html' %}{% endif %}
 {% if not legacy %}
 {% if not searched and search_remaining %}
-<form method="post" action="{{ url_for('reach_out_search', job_id=job.id) }}" data-reach-out-action>
+<form method="post" action="{{ url_for('reach_out_search', job_id=job.id) }}" data-reach-out-action class="jp-start">
+<h2>Find people at {{ company.name }}</h2>
+<p>Search for recruiters and hiring contacts for this role. It uses 1 company search and no email credit.</p>
 {{ csrf() }}<button class="btn p" type="submit">Search company</button>
 </form>
 {% elif not searched %}
+<div class="jp-start"><h2>No company searches left</h2>
 <p>You have used all your company searches.</p>
-<button class="btn p" type="button" data-open-packs>Get more searches</button>
+<button class="btn p" type="button" data-open-packs>Get more searches</button></div>
 {% elif not candidates %}
+<div class="jp-start"><h2>No contacts found</h2>
 <p>No matching hiring contacts were found. No email reveal credit was used.</p>
+<a class="btn" href="{{ url_for('jobs') }}">Back to job matches</a></div>
 {% endif %}
 {% for candidate in candidates %}
 {% if not candidate.revealed %}

@@ -7,7 +7,7 @@
 {% if reach_credits is defined %}{{ rc.meter(reach_credits.reveals, reach_credits.searches) }}{% endif %}
 <form class="jobs-filters" method="get" action="{{ url_for('jobs') }}" role="search" aria-label="Filter job matches">
 <div class="jobs-filter-fields">
-<label class="jobs-filter-field">Search<input type="search" name="q" maxlength="200" value="{{ search }}" placeholder="Role, company or skill" aria-label="Search roles, companies or skills"></label>
+<label class="jobs-filter-field">Search matches<input type="search" name="q" maxlength="200" value="{{ search }}" placeholder="Role, company or skill" aria-label="Search roles, companies or skills"></label>
 <label class="jobs-filter-field">Job type<select name="job_type" aria-label="Job type"><option value="">All types</option>{% for value in ['internship','full-time','part-time'] %}<option value="{{ value }}" {% if job_type == value %}selected{% endif %}>{{ value|title }}</option>{% endfor %}</select></label>
 <label class="jobs-filter-field">Location<input type="search" name="location" maxlength="100" value="{{ location }}" placeholder="City, region or country" aria-label="Filter by city, region or country" autocomplete="off"></label>
 <label class="jobs-filter-field">Sort by<select name="sort" aria-label="Sort jobs"><option value="funded" {% if sort == 'funded' %}selected{% endif %}>Recently funded first</option><option value="recent" {% if sort == 'recent' %}selected{% endif %}>Newest first</option><option value="best" {% if sort == 'best' %}selected{% endif %}>Highest alignment</option></select></label>
@@ -22,7 +22,7 @@
 <div class="chips">{% for item in saved_searches %}<a class="btn" href="{{ item.link }}">{{ item.name }}</a>{% endfor %}</div></details>
 <p id="job-selection-status" class="sub" role="status" aria-live="polite"></p>
 {% set link_args = dict(q=search, company=company, min_score=min_score, location=location, job_type=job_type, days=days, sort=sort, only_mine=only_mine) %}
-<div class="jl-viewbar"><p class="sub jl-count">{% if view == 'company' %}Roles grouped under each company.{% else %}{% set shown = namespace(n=0) %}{% for group in company_groups %}{% set shown.n = shown.n + group.roles|length %}{% endfor %}<strong>{{ shown.n }}</strong> {{ 'role' if shown.n == 1 else 'roles' }} on this page{% if opening_count and opening_count != shown.n %} &middot; {{ opening_count }} matching in total{% endif %}, ranked by alignment with your resume.{% endif %}</p>
+<div class="jl-viewbar"><p class="sub jl-count">{% if view == 'company' %}Roles grouped under each company.{% else %}{% set shown = namespace(n=0) %}{% for group in company_groups %}{% set shown.n = shown.n + group.roles|length %}{% endfor %}<strong>{{ shown.n }}</strong> {{ 'role' if shown.n == 1 else 'roles' }} on this page{% if opening_count and opening_count != shown.n %} &middot; {{ opening_count }} matching in total{% endif %}.{% endif %}</p>
 <nav class="jl-toggle" aria-label="Result view"><a href="{{ url_for('jobs', **link_args) }}" {% if view != 'company' %}aria-current="page"{% endif %}>By job</a><a href="{{ url_for('jobs', view='company', **link_args) }}" {% if view == 'company' %}aria-current="page"{% endif %}>By company</a></nav></div>
 <div class="jobs-discovery{% if view != 'company' %} jl{% endif %}" id="match-list">{% if view == 'company' %}<div class="co-browser">
 <div class="co-listhead"><strong>Companies</strong><span class="sub">{{ 'Newest first' if sort == 'recent' else 'Highest alignment first' }}</span></div>
@@ -40,7 +40,7 @@
 <div class="co-details">{% for item in group.roles %}{% set matched = item.matched_skills or [] %}{% set missing = item.missing_requirements or [] %}{% set total = matched|length + missing|length %}
 {% set tier = 'stale' if item.is_stale else 'strong' if item.fit_score >= 70 else 'moderate' if item.fit_score >= 40 else 'stretch' %}
 <article class="job-tile company-role role-{{ tier }}{% if selected and selected.job_id == item.job_id %} is-selected{% endif %}" data-role-id="{{ item.job_id }}">
-<div class="company-role-heading">{% if item.is_stale %}<span class="role-tier">Score updating</span>{% else %}{{ score_ring(item.fit_score, true) }}{% endif %}<div class="company-role-copy">{% if not item.is_stale %}<span class="role-tier">{{ 'Strong match' if tier == 'strong' else 'Moderate match' if tier == 'moderate' else 'Stretch role' }}</span>{% endif %}<h3>{{ item.title }}</h3><p class="sub">{{ item.location or 'Location not specified' }}{% if item.first_seen_at %} &middot; First seen {{ item.first_seen_at[:10] }}{% endif %}</p></div><div class="co-actions"><form method="post" action="{{ url_for('applications') }}">{{ csrf() }}<input type="hidden" name="job_id" value="{{ item.job_id }}"><input type="hidden" name="status" value="saved"><button class="btn ghost" aria-label="Save {{ item.title }}">Save role</button></form><a class="btn p jt-link" href="{{ url_for('jobs',job=item.job_id,page=page,q=search,company=company,min_score=min_score,location=location,job_type=job_type,days=days,sort=sort,only_mine=only_mine,_anchor='job-detail') }}" {% if selected and selected.job_id == item.job_id %}aria-current="true"{% endif %}>View match</a>{% if item.url %}<a class="co-apply" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">Apply on company site &#8599;</a>{% endif %}</div></div>
+<div class="company-role-heading">{% if item.is_stale %}<span class="role-tier">Score updating</span>{% else %}{{ score_ring(item.fit_score, true) }}{% endif %}<div class="company-role-copy">{% if not item.is_stale %}<span class="role-tier">{{ 'Strong match' if tier == 'strong' else 'Moderate match' if tier == 'moderate' else 'Stretch role' }}</span>{% endif %}<h3>{{ item.title }}</h3><p class="sub">{{ item.location or 'Location not specified' }}{% if item.first_seen_at %} &middot; First seen {{ item.first_seen_at[:10] }}{% endif %}</p></div><div class="co-actions"><form method="post" action="{{ url_for('applications') }}">{{ csrf() }}<input type="hidden" name="job_id" value="{{ item.job_id }}"><input type="hidden" name="status" value="saved"><button class="btn ghost" aria-label="Save {{ item.title }}">Save role</button></form><a class="btn p jt-link" href="{{ url_for('jobs',view='company',job=item.job_id,page=page,q=search,company=company,min_score=min_score,location=location,job_type=job_type,days=days,sort=sort,only_mine=only_mine,_anchor='job-detail') }}" {% if selected and selected.job_id == item.job_id %}aria-current="true"{% endif %}>View match</a>{% if item.url %}<a class="co-apply" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">Apply on company site &#8599;</a>{% endif %}</div></div>
 {% if item.is_stale %}<p class="sub">This saved job will be rescored using your updated resume.</p>{% else %}
 {% set coverage = item.requirement_coverage|default({'available': false}) %}
 <section class="role-evidence" aria-label="Resume evidence for {{ item.title }}">
@@ -57,18 +57,18 @@
 </div></section>{% else %}<div class="empty-tile"><strong>No current matches for these filters.</strong><a class="btn" href="{{ url_for('jobs') }}">Clear filters</a></div>{% endfor %}</div>
 {{ pagination('jobs') }}</div>{% else %}
 {% set tl = namespace(strong=[], moderate=[], stretch=[], stale=[]) %}
-{% for group in company_groups %}{% for item in group.roles %}{% set entry = {'r': item, 'co': group} %}
-{% if item.is_stale %}{% set tl.stale = tl.stale + [entry] %}{% elif item.fit_score >= 70 %}{% set tl.strong = tl.strong + [entry] %}{% elif item.fit_score >= 40 %}{% set tl.moderate = tl.moderate + [entry] %}{% else %}{% set tl.stretch = tl.stretch + [entry] %}{% endif %}
-{% endfor %}{% endfor %}
-{% set strong_rows = tl.strong|sort(attribute='r.fit_score', reverse=true) %}{% set moderate_rows = tl.moderate|sort(attribute='r.fit_score', reverse=true) %}{% set stretch_rows = tl.stretch|sort(attribute='r.fit_score', reverse=true) %}
-{% macro job_row(entry, tier) %}
-{% set item = entry.r %}{% set co = entry.co %}{% set coverage = item.requirement_coverage|default({'available': false}) %}{% set matched = item.matched_skills or [] %}{% set missing = item.missing_requirements or [] %}{% set is_sel = selected and selected.job_id == item.job_id %}
-<article class="jr tier-{{ tier }}{{ ' is-selected' if is_sel else '' }}" data-job-row data-score="{{ -1 if item.is_stale else item.fit_score }}" data-ts="{{ item.first_seen_at or '' }}" data-text="{{ (item.title ~ ' ' ~ co.name ~ ' ' ~ (item.location or '') ~ ' ' ~ matched|join(' ') ~ ' ' ~ missing|join(' '))|lower }}">
+{% for item in matches %}
+{% if item.is_stale %}{% set tl.stale = tl.stale + [item] %}{% elif item.fit_score >= 70 %}{% set tl.strong = tl.strong + [item] %}{% elif item.fit_score >= 40 %}{% set tl.moderate = tl.moderate + [item] %}{% else %}{% set tl.stretch = tl.stretch + [item] %}{% endif %}
+{% endfor %}
+{% set strong_rows = tl.strong %}{% set moderate_rows = tl.moderate %}{% set stretch_rows = tl.stretch %}
+{% macro job_row(item, tier) %}
+{% set coverage = item.requirement_coverage|default({'available': false}) %}{% set matched = item.matched_skills or [] %}{% set missing = item.missing_requirements or [] %}{% set is_sel = selected and selected.job_id == item.job_id %}
+<article class="jr tier-{{ tier }}{{ ' is-selected' if is_sel else '' }}" data-job-row data-score="{{ -1 if item.is_stale else item.fit_score }}">
 <div class="jr-score">{% if item.is_stale %}<span class="jr-updating">Re&#173;scoring</span>{% else %}{{ score_ring(item.fit_score, what='Alignment estimate for ' ~ item.title ~ ':') }}{% endif %}</div>
 <div class="jr-main">
 <div class="jr-top"><h3 class="jr-title"><a class="jr-link" data-job-link href="{{ url_for('jobs',job=item.job_id,page=page,q=search,company=company,min_score=min_score,location=location,job_type=job_type,days=days,sort=sort,only_mine=only_mine,_anchor='job-detail') }}" {% if is_sel %}aria-current="true"{% endif %}>{{ item.title }}</a></h3>
 <form class="jr-save" method="post" action="{{ url_for('applications') }}">{{ csrf() }}<input type="hidden" name="job_id" value="{{ item.job_id }}"><input type="hidden" name="status" value="saved"><button class="btn ghost" type="submit" aria-label="Save {{ item.title }}">Save</button></form></div>
-<p class="jr-meta"><span class="jr-co">{{ co_logo(co.name) }}{{ co.name }}</span><span>{{ item.location or 'Location not specified' }}</span>{% if item.first_seen_at %}<span>First seen <time datetime="{{ item.first_seen_at }}">{{ short_date(item.first_seen_at) }}</time></span>{% endif %}{% if reach_out_enabled %}{% if item.outreach %}<span class="jr-contacted">Contacted</span>{% elif item.contact_count %}<span class="jr-contacts">{{ item.contact_count }} contacts</span>{% endif %}{% endif %}</p>
+<p class="jr-meta"><span class="jr-co">{{ co_logo(item.company_name) }}{{ item.company_name }}</span><span>{{ item.location or 'Location not specified' }}</span>{% if item.first_seen_at %}<span>First seen <time datetime="{{ item.first_seen_at }}">{{ short_date(item.first_seen_at) }}</time></span>{% endif %}{% if reach_out_enabled %}{% if item.outreach %}<span class="jr-contacted">Contacted</span>{% elif item.contact_count %}<span class="jr-contacts">{{ item.contact_count }} contacts</span>{% endif %}{% endif %}</p>
 {% if not item.is_stale %}
 {% if coverage and coverage.available %}<div class="jr-cov"><span class="jr-bar" aria-hidden="true">{% for requirement in coverage.supported %}<i class="found"></i>{% endfor %}{% for requirement in coverage.partial %}<i class="part"></i>{% endfor %}{% for status in ['no_evidence','manual_review'] %}{% for requirement in coverage[status] %}<i></i>{% endfor %}{% endfor %}</span><span class="jr-covt"><strong>{{ coverage.supported|length }} of {{ coverage.total }}</strong> requirements fully supported{% if coverage.partial %} &middot; <strong>{{ coverage.partial|length }}</strong> partially supported{% endif %}</span></div>{% endif %}
 {% if matched or missing %}<p class="jr-covt jr-skill-label">Resume skill matches and gaps</p><ul class="jr-chips" aria-label="Resume skill matches and gaps">{% for skill in matched[:3] %}<li class="ok"><span class="visually-hidden">Found: </span>{{ skill }}</li>{% endfor %}{% for skill in missing[:2] %}<li class="gap"><span class="visually-hidden">Missing: </span>{{ skill }}</li>{% endfor %}{% if matched|length > 3 or missing|length > 2 %}<li class="rest">+{{ (matched|length - 3 if matched|length > 3 else 0) + (missing|length - 2 if missing|length > 2 else 0) }} more</li>{% endif %}</ul>{% endif %}
@@ -95,11 +95,6 @@
 </nav>
 <div class="jl-list">
 {% if strong_rows or moderate_rows or stretch_rows or tl.stale %}
-<div class="jl-toolbar" data-toolbar hidden>
-<label class="jl-quick"><span class="visually-hidden">Filter these roles</span><input type="search" data-quick maxlength="100" placeholder="Filter these roles by title, company or skill" autocomplete="off"></label>
-<label class="jl-sort">Order<select data-sort><option value="best">Best match first</option><option value="newest">Newest first</option></select></label>
-<button class="btn ghost" type="button" data-clear hidden>Clear filters</button>
-</div>
 {% for key, label, blurb, rows in [('strong','Strong matches','Your resume supports most of what these roles ask for. Start here.',strong_rows),('moderate','Moderate matches','Worth a look. Check the missing skills before you apply.',moderate_rows),('stretch','Stretch roles','Large gaps against the listed requirements.',stretch_rows),('stale','Score updating','These will be rescored with your updated resume.',tl.stale)] %}{% if rows %}
 <details class="jl-tier tier-{{ key }}" id="tier-{{ key }}" data-tier-section="{{ key }}" {% if key in ('strong','moderate') or (not strong_rows and not moderate_rows and (key == 'stretch' or not stretch_rows)) %}open{% endif %}>
 <summary><span class="jl-tier-name">{{ label }}</span><span class="jl-tier-count" data-tier-count>{{ rows|length }}</span><span class="jl-tier-blurb">{{ blurb }}</span></summary>
@@ -107,7 +102,7 @@
 <button class="btn ghost jl-more" type="button" data-more hidden></button>
 </details>
 {% endif %}{% endfor %}
-<p class="jl-nomatch" data-nomatch hidden>No roles match this filter. <button class="btn ghost" type="button" data-clear>Clear filters</button></p>
+<p class="jl-nomatch" data-nomatch hidden>No roles in this match group on this page. <button class="btn ghost" type="button" data-clear>Show all groups</button></p>
 {% else %}<div class="empty-tile"><strong>No current matches for these filters.</strong><a class="btn" href="{{ url_for('jobs') }}">Clear filters</a></div>{% endif %}
 {{ pagination('jobs') }}
 </div>

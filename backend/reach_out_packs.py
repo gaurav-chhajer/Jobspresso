@@ -13,6 +13,7 @@ from backend.contact_discovery import hiring_role, usable_person_address
 PACKS = {50: (200, 10), 100: (300, 20)}
 FREE_REVEALS = 5
 FREE_SEARCHES = 1
+MAX_ADMIN_TOPUP = 100
 MAX_PROVIDER_CREDITS = 100
 WAITLIST_MESSAGE = 'Reach Out has reached its provider budget. Join the waitlist for more searches.'
 UNCHARGED_ERRORS = frozenset({
@@ -30,9 +31,11 @@ def balances(conn, user_id, stamp):
     reveals = conn.execute('SELECT COALESCE(SUM(charged),0) FROM reach_out_reveals WHERE user_id=?',
                            (user_id,)).fetchone()[0]
     searches = conn.execute('SELECT COUNT(*) FROM reach_out_search_use WHERE user_id=?', (user_id,)).fetchone()[0]
+    extra_reveals, extra_searches = conn.execute('''SELECT COALESCE(SUM(reveals),0), COALESCE(SUM(searches),0)
+        FROM reach_out_admin_topups WHERE user_id=?''', (user_id,)).fetchone()
     return (
-        max(0, FREE_REVEALS + granted + legacy_allowance - reveals),
-        max(0, FREE_SEARCHES + granted // 5 + legacy_allowance - searches),
+        max(0, FREE_REVEALS + granted + legacy_allowance + extra_reveals - reveals),
+        max(0, FREE_SEARCHES + granted // 5 + legacy_allowance + extra_searches - searches),
     )
 
 
@@ -228,6 +231,36 @@ def register_routes(app, connection, now, *, use_pc):
                          (g.user['id'], now().isoformat()))
         flash('You are on the Reach Out waitlist.')
         return redirect(url_for('reach_out_plans'))
+
+    @app.post('/admin/reach-out/top-up')
+    def reach_out_admin_topup():
+        if not g.account['is_admin']:
+            return 'Administrator access required.', 403
+        request_id = request.form.get('request_id', '')
+        reveals = request.form.get('reveals', '')
+        searches = request.form.get('searches', '')
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}', request_id) or any(
+            not re.fullmatch(r'[0-9]{1,3}', value) for value in (reveals, searches)
+        ):
+            return 'Enter valid Reach Out credit amounts.', 400
+        reveals, searches = int(reveals), int(searches)
+        if max(reveals, searches) > MAX_ADMIN_TOPUP or not (reveals or searches):
+            return f'Add between 1 and {MAX_ADMIN_TOPUP} credits for at least one credit type.', 400
+        user_id = g.user['id']
+        stamp = now()
+        conn = connection()
+        with conn:
+            topup = conn.execute('''INSERT INTO reach_out_admin_topups
+                (user_id, request_id, reveals, searches, granted_at) VALUES (?,?,?,?,?)
+                ON CONFLICT(user_id, request_id) DO NOTHING''',
+                (user_id, request_id, reveals, searches, stamp.isoformat()))
+            if topup.rowcount != 1:
+                return 'This top-up has already been recorded.', 409
+            from backend.admin import audit
+            audit(conn, user_id, 'reach_out_admin_topup', 'user', user_id, stamp,
+                  f'{reveals} email reveals, {searches} company searches')
+        flash('Reach Out credits added to your account.')
+        return redirect(url_for('admin.page', page='overview'))
 
     @app.post('/admin/reach-out/grant')
     def reach_out_grant_pack():

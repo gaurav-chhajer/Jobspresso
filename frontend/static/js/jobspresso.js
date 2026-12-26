@@ -260,3 +260,24 @@
 document.addEventListener('click', (event) => {
   if (event.target.closest('[data-open-packs]')) document.getElementById('rc-pop').showModal();
 });
+
+;(() => {
+  // Thin progress bar for page changes and background requests.
+  const bar = document.createElement('div');
+  bar.className = 'jp-progress'; bar.hidden = true; bar.setAttribute('aria-hidden', 'true');
+  document.body.append(bar);
+  let active = 0;
+  let timer;
+  const update = () => {
+    clearTimeout(timer);
+    if (!active) bar.hidden = true;
+    else timer = setTimeout(() => { bar.hidden = false; }, 150);
+  };
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (...args) => {
+    active += 1; update();
+    return nativeFetch(...args).finally(() => { active = Math.max(0, active - 1); update(); });
+  };
+  window.addEventListener('beforeunload', () => { bar.hidden = false; });
+  window.addEventListener('pageshow', () => { active = 0; update(); });
+})();

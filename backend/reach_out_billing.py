@@ -9,8 +9,10 @@ from datetime import timezone
 
 import razorpay
 import requests
-from flask import current_app, g, jsonify, render_template, request
+from flask import current_app, g, jsonify, redirect, render_template, request, url_for
 from razorpay.errors import SignatureVerificationError
+
+from backend.cloudflare_proxy import ORIGIN as CLOUDFLARE_ORIGIN
 
 
 TIERS = {50: 20000, 100: 30000}
@@ -119,6 +121,8 @@ def register_routes(app, connection, context, now):
     @app.get('/reach-out/plans')
     def reach_out_plans():
         from backend import reach_out_packs
+        if 'razorpay_payment_link_id' in request.args:
+            return redirect(url_for('reach_out_plans'))
         conn = connection()
         user_id = g.user['id']
         reveals, searches = reach_out_packs.balances(conn, user_id, now())
@@ -155,6 +159,8 @@ def register_routes(app, connection, context, now):
             link = provider_call('POST', 'payment_links', key, secret, {
                 'amount': amount, 'currency': 'INR', 'accept_partial': False,
                 'reference_id': reference, 'description': f'Jobspresso Reach Out: {tier} email reveals',
+                'callback_url': CLOUDFLARE_ORIGIN + url_for('reach_out_plans'),
+                'callback_method': 'get',
             })
             link_id, checkout_url = link.get('id'), link.get('short_url')
             if not valid_id(link_id, 'plink') or not isinstance(checkout_url, str):

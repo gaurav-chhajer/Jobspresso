@@ -108,3 +108,54 @@ html body .app #delete-account{margin-block:24px;border-color:#b4533f}
 html body:has(#settings-form) .jp-top{display:none}
 
 html body #save-search[hidden]{display:none}
+
+/* Credits page: one centred column, spaced, with equal pack cards */
+html body .app .jp-plans{max-width:760px;margin-inline:auto;display:flex;flex-direction:column;gap:14px;align-items:flex-start}
+html body .app .jp-plans>*{margin:0}
+html body .app .jp-plans .rc-packs{align-self:stretch}
+html body .app .jp-plans .rc-pack{display:flex;flex-direction:column;gap:10px;transform:none}
+html body .app .jp-plans .rc-pack>*{margin:0}
+html body .app .jp-grant{margin-top:24px}
+html body .app .jp-grant summary{cursor:pointer;font-weight:700}
+
+/* Reach out: explained starting and empty states */
+html body .app .ro-list>.jp-start{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:320px;padding:40px 24px;text-align:center}
+html body .app .jp-start>*{margin:0}html body .app .jp-start>p{max-width:420px;color:var(--jp-mute)}
+html body .app .jp-start>.btn{margin-top:8px;align-self:center}
+html body .app .notice[role="status"]{margin-bottom:20px}
+
+/* Phones: the main action comes before the job context */
+@media(max-width:760px){html body .app .ro-list{order:-1}}
+
+/* Loading: top progress bar, job-detail skeleton, failed lookups */
+.jp-progress{position:fixed;inset:env(safe-area-inset-top,0px) 0 auto;height:3px;z-index:9999;background:linear-gradient(90deg,transparent,var(--jp-accent),transparent) 0/40% 100% no-repeat;animation:jp-slide 1s linear infinite}
+.jp-progress[hidden]{display:none}
+@keyframes jp-slide{from{background-position:-70% 0}to{background-position:170% 0}}
+html body:has([data-loading-match]) #job-detail{position:relative;min-height:420px}
+html body:has([data-loading-match]) #job-detail>*{visibility:hidden}
+html body:has([data-loading-match]) #job-detail::before{content:"";position:absolute;inset:24px;border-radius:12px;opacity:.55;
+background:linear-gradient(var(--jp-soft) 0 0) 0 0/56px 56px,linear-gradient(var(--jp-soft) 0 0) 72px 8px/55% 16px,linear-gradient(var(--jp-soft) 0 0) 72px 34px/35% 12px,linear-gradient(var(--jp-soft) 0 0) 0 90px/100% 46px,linear-gradient(var(--jp-soft) 0 0) 0 156px/100% 130px,linear-gradient(var(--jp-soft) 0 0) 0 310px/70% 14px,linear-gradient(var(--jp-soft) 0 0) 0 336px/90% 14px;background-repeat:no-repeat;animation:jp-pulse 1.1s ease-in-out infinite alternate}
+@keyframes jp-pulse{to{opacity:1}}
+html body #job-selection-status:empty{display:none}
+html body #job-selection-status:not(:empty){padding:10px 14px;border:1px solid var(--jp-line);border-left:4px solid var(--jp-accent);border-radius:10px}
+
+/* Jobs: compact toolbar */
+html body .app .jobs-filters{display:flex;flex-direction:column;gap:12px;padding:16px;margin-block:12px;box-shadow:none}
+html body .app .jobs-filter-fields{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(140px,1fr));gap:12px}
+html body .app .jobs-filter-options{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding-top:12px;border-top:1px solid var(--jp-line)}
+html body .app .jobs-filter-actions{margin-left:auto;display:flex;gap:8px}
+@media(max-width:860px){html body .app .jobs-filter-fields{grid-template-columns:1fr 1fr}html body .app .jobs-filter-fields>:first-child{grid-column:1/-1}}
+
+/* Job detail: one primary action, the rest secondary and aligned */
+html body .app .jd-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+html body .app .jd-actions>:first-child{grid-column:1/-1}
+html body .app .jd-actions>*,html body .app .jd-actions .btn{width:100%}
+html body .app .jd-actions>:not(:first-child) .btn,html body .app .jd-actions>.btn:not(:first-child){background:transparent;color:var(--jp-ink);border:1px solid var(--jp-line)}
+
+/* Sign-in story panel is always dark, so its headline stays light in both themes */
+html body .auth-hero h1,html body .app .auth-hero h1,html body .auth-hero h2{color:#fff;-webkit-text-fill-color:#fff}
+
+html body .jp-auth-aside h1,html body .jp-auth-aside h2{color:#fff8f0;-webkit-text-fill-color:#fff8f0}
+
+/* Phones: wide tables scroll sideways instead of squashing text */
+@media(max-width:640px){html body .app main table{display:block;max-width:100%;overflow-x:auto}html body .app main table :is(td,th){white-space:nowrap}}

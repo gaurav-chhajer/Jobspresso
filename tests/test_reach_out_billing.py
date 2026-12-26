@@ -82,6 +82,8 @@ class ReachOutBillingTests(unittest.TestCase):
             def create_link(_method, _path, _key, _secret, payload):
                 self.assertEqual(payload['amount'], amount)
                 self.assertFalse(payload['accept_partial'])
+                self.assertEqual(payload['callback_url'], 'https://jobspresso.pages.dev/reach-out/plans')
+                self.assertEqual(payload['callback_method'], 'get')
                 return {'id': link_id, 'reference_id': payload['reference_id'],
                         'short_url': f'https://rzp.io/rzp/fixture{tier}'}
 
@@ -95,6 +97,14 @@ class ReachOutBillingTests(unittest.TestCase):
             order = self.conn.execute('SELECT * FROM reach_out_pack_checkouts WHERE link_id=?',
                                       (link_id,)).fetchone()
             self.assertEqual(order['user_id'], 1)
+            balance = reach_out_packs.balances(self.conn, 1, NOW)
+            returned = self.client.get('/reach-out/plans', query_string={
+                'razorpay_payment_link_id': link_id, 'razorpay_payment_id': payment_id,
+                'razorpay_payment_link_status': 'paid',
+            })
+            self.assertEqual(returned.status_code, 302)
+            self.assertEqual(returned.location, '/reach-out/plans')
+            self.assertEqual(reach_out_packs.balances(self.conn, 1, NOW), balance)
             payment = {'id': payment_id, 'amount': amount - 1, 'status': 'captured', 'currency': 'INR'}
             event = {'event': 'payment_link.paid', 'payload': {
                 'payment_link': {'entity': {'id': link_id, 'reference_id': order['reference_id'],

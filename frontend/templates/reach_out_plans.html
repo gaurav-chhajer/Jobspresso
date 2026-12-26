@@ -7,7 +7,7 @@
 {% endif %}
 {% endblock %}
 {% block content %}
-<section class="page-panel" id="reach-out-billing" data-cancel="{{ url_for('reach_out_cancel_subscription') }}"
+<section class="page-panel jp-plans" id="reach-out-billing" data-cancel="{{ url_for('reach_out_cancel_subscription') }}"
          data-csrf="{{ csrf_token() }}">
   <h1>Get more credits</h1>
   <p>{{ reveals }} email {{ 'reveal' if reveals == 1 else 'reveals' }} and {{ searches }} company {{ 'search' if searches == 1 else 'searches' }} remaining.</p>
@@ -40,7 +40,7 @@
   {% if test_checkout %}<p>Razorpay Test Mode. These checkouts use test payments.</p>{% endif %}
   <p>Credits are added to your account after Razorpay confirms payment.</p>
   {% elif payment_links.values() | select | list and not budget_exhausted %}
-  <p>Use the email on your Jobspresso account when paying. An administrator adds the pack after verifying your payment.</p>
+  <p>Use the email on your Jobspresso account when paying. Your credits are added after we verify your payment.</p>
   {% elif not budget_exhausted %}
   <p>Pack purchases are currently unavailable.</p>
   {% endif %}
@@ -52,17 +52,6 @@
     {% else %}
     <p>Contact the site administrator to manage your existing subscription.</p>
     {% endif %}
-  {% endif %}
-  {% if g.account.is_admin %}
-  <h2>Grant a paid pack</h2>
-  <form method="post" action="{{ url_for('reach_out_grant_pack') }}" class="page-form">
-    {{ csrf() }}
-    <label>Account ID <input name="account_id" inputmode="numeric" required></label>
-    <label>Razorpay payment ID <input name="payment_id" maxlength="44" required></label>
-    <label>Pack <select name="tier"><option value="50">50 emails</option><option value="100">100 emails</option></select></label>
-    <label><input type="checkbox" name="confirmed" value="yes" required> I verified the captured payment, amount, and buyer in Razorpay.</label>
-    <button class="btn" type="submit">Grant pack</button>
-  </form>
   {% endif %}
   <p role="status" aria-live="polite" data-status></p>
   <a href="{{ url_for('jobs') }}">Back to job matches</a>

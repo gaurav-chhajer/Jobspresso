@@ -11,6 +11,16 @@
 <label><input type="checkbox" name="active" {% if c and c.active %}checked{% endif %}> Active</label><label><input type="checkbox" name="discovery_only" {% if c and c.discovery_only %}checked{% endif %}> Discovery only</label><button class="btn">Save company</button></form>{% endmacro %}
 {% block admin_content %}
 <h1>{{ admin_title }}</h1>
+{% if admin_page == 'overview' %}
+<section class="card"><h2>Add Reach Out credits to my account</h2>
+<form method="post" action="{{ url_for('reach_out_admin_topup') }}" class="page-form spaced">
+  {{ csrf() }}
+  <input type="hidden" name="request_id" value="{{ g.script_nonce }}">
+  <label class="field">Email reveals <input type="number" name="reveals" min="0" max="100" value="0" required></label>
+  <label class="field">Company searches <input type="number" name="searches" min="0" max="100" value="0" required></label>
+  <button class="btn" type="submit">Add credits</button>
+</form></section>
+{% endif %}
 {% if admin_page=='companies' %}<p class="sub"><a href="{{ url_for('admin.page',page='boards') }}">ATS board catalog: {{ board_catalog_total }} registered boards</a></p>{% elif admin_page=='boards' %}<p class="sub">{{ board_catalog_total }} boards registered. CSV live status and job counts are imported observations, not a fresh verification. Registration does not activate automatic fetching; existing company links preserve the current feed configuration.</p>{% endif %}
 {% if admin_page in ['overview','system'] %}<section class="card"><h2>Worker health</h2><p class="sub">Worker report times are shown in IST. More than 15 minutes without a worker update is stale. Company successes become stale after one hour. Feeds target a 30-minute refresh while the worker is online; long passes can exceed this. Coverage incomplete means validated jobs were saved but the full source could not be confirmed.</p>{% for key,label in [('fetch','Company fetching'),('score','Live scoring')] %}{% set h=worker_health.get((key,0)) %}<p><b>{{ label }}: {{ h.display_state if h else 'Not reported' }}</b> &middot; Last report: {{ h.updated_at|admin_time if h else 'Not reported' }}{% if h and h.error_code %} &middot; {{ h.error_code }}{% endif %}</p>{% endfor %}</section>{% endif %}
 {% if admin_page=='overview' %}{% set o=overview %}
@@ -27,6 +37,20 @@
 <div class="toolbar">{{ action_form('disable' if u.active else 'enable','Disable account' if u.active else 'Enable account',url_for('admin.account_action',user_id=u.user_id)) }}{{ action_form('demote' if u.is_admin else 'promote','Demote admin' if u.is_admin else 'Promote to admin',url_for('admin.account_action',user_id=u.user_id)) }}{{ action_form('signout','Force sign-out',url_for('admin.account_action',user_id=u.user_id)) }}{{ action_form('unlock','Unlock account',url_for('admin.account_action',user_id=u.user_id)) }}</div>
 <details><summary>Send account email</summary><form method="post" action="{{ url_for('admin.account_email',user_id=u.user_id) }}" class="page-form">{{ csrf() }}<select name="action" aria-label="Email type"><option value="reset">Password reset</option>{% if not u.email_verified %}<option value="verify">Email verification</option>{% endif %}</select><label><input name="confirm_send" value="yes" type="checkbox" required> Send one real email to this account</label><button class="btn">Send email</button></form></details>
 {% if u.user_id!=user.id %}<details><summary>Delete account permanently</summary><p class="sub">Deletes private records and uploaded resumes. The last active verified admin is protected.</p><form method="post" action="{{ url_for('admin_delete_user',user_id=u.user_id) }}" class="page-form">{{ csrf() }}<label>Type account email<input name="confirm_email" type="email" required maxlength="254" autocomplete="off"></label><button class="btn">Permanently delete</button></form></details>{% endif %}</dialog></td></tr>{% else %}<tr><td colspan="7">No matching accounts.</td></tr>{% endfor %}</tbody></table></div>
+  {% if g.account.is_admin %}
+  <details class="card jp-grant">
+  <summary>Grant a paid pack</summary>
+  <p class="sub">Use only after checking the captured payment in Razorpay.</p>
+  <form method="post" action="{{ url_for('reach_out_grant_pack') }}" class="page-form">
+    {{ csrf() }}
+    <label>Account ID <input name="account_id" inputmode="numeric" required></label>
+    <label>Razorpay payment ID <input name="payment_id" maxlength="44" required></label>
+    <label>Pack <select name="tier"><option value="50">50 emails</option><option value="100">100 emails</option></select></label>
+    <label><input type="checkbox" name="confirmed" value="yes" required> I verified the captured payment, amount, and buyer in Razorpay.</label>
+    <button class="btn" type="submit">Grant pack</button>
+  </form>
+  </details>
+  {% endif %}
 {% elif admin_page=='companies' %}
 {# ---- classify every company once so the page can group, count and filter it ---- #}
 {% set ns = company_counts %}

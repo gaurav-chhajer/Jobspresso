@@ -3,7 +3,7 @@
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from tests import test_web_flows
 
 
@@ -45,6 +45,12 @@ def main():
                 page = context.new_page()
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
+                page.set_viewport_size({'width': 1440, 'height': 800})
+                page.goto('http://jobs.test/jobs?min_score=0&job=1')
+                page.locator('#boot').wait_for(state='hidden')
+                card = page.locator('[data-job-row]').filter(has=page.locator('[data-job-link][href*="job=2"]'))
+                card.click(position={'x': 20, 'y': 85})
+                expect(page.locator('#job-detail[data-job-id="2"] .jd-head')).to_be_in_viewport()
                 for width in (1440, 768, 390):
                     page.set_viewport_size({'width': width, 'height': 1000})
                     page.goto('http://jobs.test/jobs?min_score=0&sort=best')
@@ -53,12 +59,9 @@ def main():
                     page.locator('[data-filter="stretch"]').click()
                     assert page.locator('[data-job-row]:visible').count() == 0
                     page.locator('[data-nomatch] [data-clear]').click()
-                    page.locator('[data-quick]').fill('Beta')
-                    assert page.locator('[data-job-row]:visible').count() == 1
-                    page.locator('[data-quick]').fill('no-such-role')
-                    assert page.locator('[data-nomatch]').is_visible()
-                    page.locator('[data-nomatch] [data-clear]').click()
-                    page.locator('[data-sort]').select_option('newest')
+                    filters = page.get_by_role('search', name='Filter job matches')
+                    filters.get_by_role('combobox', name='Sort jobs').select_option('recent')
+                    filters.get_by_role('button', name='Apply filters').click()
                     assert 'job=2' in page.locator('[data-job-link]').first.get_attribute('href')
                     page.locator('[data-job-link]').first.click()
                     page.locator('#job-detail[data-job-id="2"]').wait_for()
@@ -67,17 +70,14 @@ def main():
                     hold_detail = True
                     page.locator('[data-job-link]').first.click()
                     page.locator('#job-detail[aria-busy="true"]').wait_for()
-                    assert page.locator('#job-detail').evaluate('(panel) => panel.inert')
-                    assert 'Loading selected match' in page.locator('#job-detail').evaluate('(panel) => getComputedStyle(panel, "::after").content')
-                    assert page.locator('#job-detail').evaluate('(panel) => getComputedStyle(panel, "::after").opacity === "1"')
-                    assert not page.locator('#job-detail .jd-head').is_visible()
+                    page.locator('#job-selection-status[data-loading-match]').get_by_text('Loading selected match...').wait_for()
                     assert not page.locator('#page-loader').is_visible()
                     page.screenshot(path=str(output / f'loading-{width}.png'), full_page=True)
                     hold_detail = False
                     while held_routes:
                         serve(held_routes.pop(0))
                     page.locator('#job-detail[data-job-id="2"]').wait_for()
-                    assert not page.locator('#job-detail').evaluate('(panel) => panel.inert')
+                    assert page.locator('#job-selection-status[data-loading-match]').count() == 0
                     page.keyboard.press('j')
                     page.locator('#job-detail[data-job-id="1"]').wait_for()
                     fail_detail = True
@@ -85,7 +85,7 @@ def main():
                     page.get_by_text('Could not load the selected match.', exact=False).wait_for()
                     assert page.locator('#job-detail').get_attribute('data-job-id') == '1'
                     assert page.locator('#job-detail').get_attribute('aria-busy') is None
-                    assert not page.locator('#job-detail').evaluate('(panel) => panel.inert')
+                    assert page.locator('#job-selection-status[data-loading-match]').count() == 0
                     fail_detail = False
                     for view in ('jobs', 'company'):
                         page.goto('http://jobs.test/jobs?min_score=0&view=' + view + ('&job=2' if view == 'company' else ''))
@@ -103,7 +103,7 @@ def main():
                             hold_detail = True
                             link.click()
                             page.locator('#job-detail[aria-busy="true"]').wait_for()
-                            assert page.locator('#job-detail').evaluate('(panel) => panel.inert')
+                            page.get_by_text('Loading selected match...', exact=True).wait_for()
                             hold_detail = False
                             while held_routes:
                                 serve(held_routes.pop(0))
@@ -129,7 +129,7 @@ def main():
                 page = plain.new_page()
                 page.goto('http://jobs.test/jobs?min_score=0')
                 assert page.locator('[data-job-row]:visible').count() == 2
-                assert not page.locator('[data-toolbar]').is_visible()
+                assert page.get_by_role('search', name='Filter job matches').is_visible()
                 plain.close()
             finally:
                 browser.close()

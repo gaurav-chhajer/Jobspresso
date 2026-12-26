@@ -92,6 +92,25 @@ class ReachOutPackTests(unittest.TestCase):
             self.assertEqual(self.reveal(2).status_code, 200)
         self.assertEqual(reach_out_packs.balances(self.conn, 1, self.now), (4, 0))
 
+    def test_admin_topup_is_audited_idempotent_and_credits_only_the_signed_in_admin(self):
+        path = '/admin/reach-out/top-up'
+        payload = {'request_id': 'a' * 43, 'reveals': '7', 'searches': '3', 'account_id': '2'}
+        self.second_user()
+        self.assertIn(b'Add Reach Out credits to my account', self.client.get('/admin').data)
+        self.assertEqual(self.client.post(path, data=payload).status_code, 403)
+        for amounts in ({'reveals': '-1'}, {'searches': '101'}, {'reveals': '0', 'searches': '0'}):
+            self.assertEqual(self.post(path, {**payload, **amounts}).status_code, 400)
+        self.assertEqual(self.post(path, payload).status_code, 302)
+        self.assertEqual(self.post(path, payload).status_code, 409)
+        self.assertEqual(reach_out_packs.balances(self.conn, 1, self.now), (12, 4))
+        self.assertEqual(reach_out_packs.balances(self.conn, 2, self.now), (5, 1))
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM reach_out_pack_grants').fetchone()[0], 0)
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM admin_audit_log WHERE action='reach_out_admin_topup'").fetchone()[0], 1)
+        with self.conn:
+            self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
+        self.assertEqual(self.post(path, dict(payload, request_id='b' * 43)).status_code, 403)
+
     def test_manual_grant_is_admin_only_and_payment_reference_is_unique(self):
         path = '/admin/reach-out/grant'
         payload = {'account_id': '1', 'payment_id': 'pay_Fixture', 'tier': '50', 'confirmed': 'yes'}

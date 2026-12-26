@@ -100,7 +100,7 @@
 <div class="fd-actions">
 {% if jobs %}<a class="btn p" href="{{ url_for('jobs', company=item.company_id) }}">View {{ jobs }} {{ 'role' if jobs == 1 else 'roles' }}</a>{% endif %}
 {% if not item.company_id %}<a class="btn p" href="https://www.google.com/search?q={{ (item.name ~ ' careers')|urlencode }}" rel="noopener noreferrer" target="_blank">Search careers page<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17 17 7M8 7h9v9"></path></svg></a>{% endif %}
-{% if reach_out_enabled and item.company_id %}<a class="btn ghost" href="{{ url_for('reach_out_company', company_id=item.company_id) }}">Find people{% if item.contact_count %} ({{ item.contact_count }}){% endif %}<span class="visually-hidden"> at {{ item.name }}</span></a>{% else %}<a class="btn ghost" href="https://www.linkedin.com/search/results/people/?keywords={{ (item.name ~ ' recruiter')|urlencode }}" rel="noopener noreferrer" target="_blank">Find recruiters<span class="visually-hidden"> at {{ item.name }}</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17 17 7M8 7h9v9"></path></svg></a>{% endif %}
+<a class="btn ghost" href="https://www.linkedin.com/search/results/people/?keywords={{ (item.name ~ ' recruiter')|urlencode }}" rel="noopener noreferrer" target="_blank">Find recruiters<span class="visually-hidden"> at {{ item.name }}</span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17 17 7M8 7h9v9"></path></svg></a>
 </div>
 </article>
 {% else %}
