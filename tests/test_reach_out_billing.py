@@ -126,6 +126,31 @@ class ReachOutBillingTests(unittest.TestCase):
             self.assertEqual(self.post(checkout, {'tier': '50'}).status_code, 503)
             provider.assert_not_called()
 
+    def test_beta_gate_blocks_outreach_and_preserves_existing_billing(self):
+        self.seed_existing_subscription()
+        self.app.config['REACH_OUT_ENABLED'] = False
+        self.enterContext(patch.dict(os.environ, {
+            'RAZORPAY_REACH_OUT_50_PAYMENT_LINK': 'https://pages.razorpay.com/test-pack',
+        }))
+        jobs = self.client.get('/jobs?job=1')
+        self.assertEqual(jobs.status_code, 200)
+        self.assertNotIn(b'id="jd-reach-h"', jobs.data)
+        self.assertEqual(self.client.get('/jobs/1/reach-out').status_code, 404)
+        for path in ('/jobs/1/reach-out/contacts', '/jobs/1/reach-out/search',
+                     '/jobs/1/reach-out/reveal/1', '/jobs/1/reach-out/draft',
+                     '/reach-out/checkout', '/reach-out/waitlist', '/api/create-subscription'):
+            with self.subTest(path=path):
+                self.assertEqual(self.api(path, {}).status_code, 404)
+        plans = self.client.get('/reach-out/plans')
+        self.assertEqual(plans.status_code, 200)
+        self.assertNotIn(b'pages.razorpay.com/test-pack', plans.data)
+        self.assertNotIn(b'Join the Reach Out waitlist', plans.data)
+        self.assertIn(b'data-cancel-subscription', plans.data)
+        self.assertEqual(self.api('/api/verify-payment', {}).status_code, 400)
+        self.assertEqual(self.webhook(self.charge(NOW)).status_code, 200)
+        with patch('backend.reach_out_billing.provider_call', return_value={'status': 'cancelled'}):
+            self.assertEqual(self.api('/api/cancel-subscription', {}).status_code, 200)
+
     def test_provider_auth_and_timeout_are_safe(self):
         self.seed_existing_subscription()
         reply = requests.Response()

@@ -2043,6 +2043,12 @@ proof of successful fetching or scoring.
 
 ## Reach Out packs
 
+For a beta without Reach Out, set `REACH_OUT_ENABLED=0` in the hosted app's
+environment before starting it. This closes the Jobs outreach routes and hides
+pack purchase links, blocks new checkout requests, and waitlist controls. Existing subscription management and
+signed payment webhooks remain available. Pause any previously shared reusable
+payment pages in Razorpay if they should stop accepting payments.
+
 Signed-in users start with five email reveals and one company search. An
 administrator grants a 50-reveal or 100-reveal pack after verifying the captured
 payment, amount and buyer in Razorpay. Configure the reusable payment pages

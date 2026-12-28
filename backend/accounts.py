@@ -278,9 +278,9 @@ def reset_password(conn, form, now):
 def register_routes(app, connection, context, now, upload_dir):
     routes = Blueprint("accounts",__name__)
 
-    def page(mode, message=None, status=200, registration_step="request", next_url=None):
+    def page(mode, message=None, status=200, registration_step="request", next_url=None, error_field=None):
         return render_template("account.html",mode=mode,message=message,registration_step=registration_step,
-                               next_url=next_url),status
+                               next_url=next_url, error_field=error_field),status
 
     @routes.route("/login",methods=["GET","POST"])
     def login():
@@ -340,16 +340,32 @@ def register_routes(app, connection, context, now, upload_dir):
             try:
                 redeem_invitation(connection(),request.form,now())
             except (ValueError,sqlite3.IntegrityError):
-                return page("register","Registration failed. Check the code, email, name and password requirements.",400,"complete")
+                # Explain only input errors the visitor can check locally.
+                try:
+                    email_address(request.form.get("email", ""))
+                except ValueError as error:
+                    return page("register", str(error), 400, "complete", error_field="email")
+                if not 1 <= len(request.form.get("name", "").strip()) <= 100:
+                    return page("register", "Enter your full name (up to 100 characters).", 400, "complete", error_field="name")
+                password = request.form.get("password", "")
+                if not password.strip() or not 12 <= len(password) <= 128:
+                    return page("register", "Use 12–128 characters for your password.", 400, "complete", error_field="password")
+                if password != request.form.get("confirmation"):
+                    return page("register", "Passwords do not match. Enter the same password twice.", 400, "complete", error_field="confirmation")
+                return page("register", "Check the email and code together. If the code expired or was used, request a new one.", 400, "complete", error_field="code")
             session.clear()
             flash("Account created and email verified. Sign in to continue.")
-            return redirect(url_for("accounts.login"))
+            return redirect(url_for("accounts.login", next=url_for("resume")))
         return page("register",registration_step="complete" if request.args.get("step")=="complete" else "request")
 
     @routes.post("/register/code")
     def registration_code():
         if not request_allowed(connection(), "reset", now()):
             return page("register", "Too many code requests. Wait five minutes.", 429)
+        try:
+            email_address(request.form.get("email", ""))
+        except ValueError as error:
+            return page("register", str(error), 400, error_field="email")
         try:
             pipeline.validate_email_configuration()
         except ValueError as error:
@@ -416,7 +432,7 @@ def register_routes(app, connection, context, now, upload_dir):
                     matching_tasks.enqueue(conn, target[0], 'backlog', now())
                     conn.execute('DELETE FROM account_verifications WHERE user_id=?',(target[0],))
             except ValueError:
-                return render_template('verify_account.html', **dict(data,message='The code is invalid, expired, or already used.')),400
+                return render_template('verify_account.html', **dict(data,field_error='The code is invalid, expired, or already used.')),400
             flash('Email verified. Sign in to continue.')
             return redirect(url_for('accounts.login'))
         return render_template('verify_account.html', **data)

@@ -447,8 +447,8 @@ class WebFlowTests(unittest.TestCase):
             with self.subTest(route=route):
                 response = self.client.get(route)
                 self.assertEqual(response.status_code, 200)
-                self.assertRegex(response.data, rb'href="/static/css/theme.css\?v=[a-f0-9]{16}"')
-                self.assertRegex(response.data, rb'href="/static/css/wow.css\?v=[a-f0-9]{16}"')
+                self.assertRegex(response.data, rb'href="/static/css/tokens.css\?v=[a-f0-9]{16}"')
+                self.assertRegex(response.data, rb'href="/static/css/base.css\?v=[a-f0-9]{16}"')
                 if route == '/':
                     self.assertIn(b'class="card welcome"', response.data)
                     self.assertIn(b'class="dash"', response.data)
@@ -479,7 +479,7 @@ class WebFlowTests(unittest.TestCase):
                     self.assertEqual(response.data.count(b"<script"), 5)
                     self.assertRegex(response.data, rb'src="/static/js/companies.js\?v=[a-f0-9]{16}"')
                     self.assertRegex(response.data, rb'src="/static/js/preferences.js\?v=[a-f0-9]{16}"')
-                    self.assertRegex(response.data, rb'href="/static/css/preferences.css\?v=[a-f0-9]{16}"')
+                    self.assertRegex(response.data, rb'href="/static/css/pages.css\?v=[a-f0-9]{16}"')
                 elif route == "/jobs":
                     self.assertEqual(response.data.count(b"<script"), 4)
                     self.assertRegex(response.data, rb'src="/static/js/jobs-list.js\?v=[a-f0-9]{16}"')
@@ -563,6 +563,7 @@ class WebFlowTests(unittest.TestCase):
                 self.assertEqual(page.status_code, 200)
                 self.assertRegex(page.data, rb'href="/static/css/jobspresso.css\?v=[a-f0-9]{16}"')
                 self.assertIn(b'id="page-loader"', page.data)
+                self.assertNotIn(b'id="boot"', page.data)
                 self.assertIn(b'class="wrap site-header-inner jp-topbar"', page.data)
                 self.assertIn(b'class="auth jp-auth-layout"', page.data)
                 self.assertIn(b'class="fp jp-auth-panel"', page.data)
@@ -580,10 +581,12 @@ class WebFlowTests(unittest.TestCase):
         script = self.client.get('/static/js/jobspresso.js')
         self.addCleanup(script.close)
         self.assertEqual(script.status_code, 200)
-        self.assertIn(b'Dark roast, coming up', script.data)
+        self.assertIn(b'setTheme(nextTheme);', script.data)
+        self.assertNotIn(b'setTimeout(() => setTheme', script.data)
+        self.assertNotIn(b'jp-booted', script.data)
         self.assertIn(b'prefers-reduced-motion: reduce', script.data)
         self.assertIn(b'window.addEventListener("offline"', script.data)
-        styles = self.client.get('/static/css/jobspresso-ui.css')
+        styles = self.client.get('/static/css/components.css')
         self.addCleanup(styles.close)
         self.assertIn(b'#pour.go .ly', styles.data)
         self.assertNotIn("script-src", script.headers['Content-Security-Policy'])
@@ -742,7 +745,7 @@ class WebFlowTests(unittest.TestCase):
         self.addCleanup(script.close)
         self.assertEqual(script.status_code, 200)
         self.assertNotIn("script-src", script.headers["Content-Security-Policy"])
-        stylesheet = self.client.get('/static/css/preferences.css')
+        stylesheet = self.client.get('/static/css/pages.css')
         self.addCleanup(stylesheet.close)
         self.assertEqual(stylesheet.status_code, 200)
         self.assertEqual(stylesheet.mimetype, 'text/css')
@@ -982,7 +985,7 @@ class WebFlowTests(unittest.TestCase):
                 self.assertEqual(self.conn.execute('SELECT preferences_json FROM users WHERE id=1').fetchone()[0], saved)
     def test_all_populated_screens_render_and_static_styles_are_available(self):
         self.seed_user()
-        for route in ("/", "/jobs", "/settings", "/analytics", "/applications", "/resume", "/static/css/sc.css", "/static/css/theme.css", "/static/css/app.css", "/static/css/wow.css"):
+        for route in ("/", "/jobs", "/settings", "/analytics", "/applications", "/resume", "/static/css/components.css", "/static/css/tokens.css", "/static/css/pages.css", "/static/css/base.css"):
             with self.subTest(route=route):
                 response = self.client.get(route)
                 self.addCleanup(response.close)

@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const themeButton = document.getElementById("theme");
     const root = document.documentElement;
     let storedTheme = document.documentElement.dataset.theme || null;
@@ -14,13 +15,10 @@
     if (themeButton) {
         themeButton.setAttribute("aria-pressed", String(initialTheme === "dark"));
         themeButton.setAttribute("aria-label", `Switch to ${initialTheme === "dark" ? "light" : "dark"} mode`);
-        let brewing = false;
         const pour = document.getElementById("pour");
-        const beans = `<svg viewBox="0 0 20 28" aria-hidden="true"><ellipse cx="10" cy="14" rx="8" ry="12" fill="currentColor"/><path d="M10 3c-4 8 4 14 0 22" fill="none" stroke="var(--c3)" stroke-width="2"/></svg>`;
-        const wave = side => `<div class="${side}"><svg class="wv" viewBox="0 0 1200 60" preserveAspectRatio="none"><path d="M0 30Q150 0 300 30T600 30T900 30T1200 30V60H0Z"/></svg></div>`;
         if (pour) {
-            pour.innerHTML = [0, 1, 2].map(() => `<div class="ly">${wave("wt")}<div class="fill"></div>${wave("wb")}</div>`).join("") +
-                `<div id="beans"></div><div class="mid"><div class="cupbox"><svg class="bigcup" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path class="st" d="M42 15c-3-4 3-5 0-10M50 15c-3-4 3-5 0-10" stroke="var(--hot)" stroke-width="3" stroke-linecap="round"/><path d="M28 22v16a12 12 0 0 1-12 12h-3M20 18h16" stroke="var(--ink)" stroke-width="9"/><path d="M40 26h14v9a12 12 0 0 1-12 12h-6M54 29h2a5 5 0 0 1 0 10h-2" stroke="var(--ink)" stroke-width="4.5" stroke-linecap="round"/></svg><p class="lbl2" id="pword"></p></div></div>`;
+            themeButton.append(pour);
+            pour.classList.add("go");
         }
         const setTheme = nextTheme => {
             root.dataset.theme = nextTheme;
@@ -34,32 +32,12 @@
         };
         themeButton.addEventListener("click", () => {
             const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
-            if (!pour || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-                setTheme(nextTheme);
-                return;
+            setTheme(nextTheme);
+            if (pour && !reducedMotion.matches) {
+                const wave = document.createElement("span");
+                wave.className = "ly";
+                pour.replaceChildren(wave);
             }
-            if (brewing) return;
-            brewing = true;
-            pour.className = nextTheme === "dark" ? "to-dark" : "to-light";
-            document.getElementById("pword").textContent = nextTheme === "dark" ? "Dark roast, coming up" : "Light roast, coming up";
-            const beanField = document.getElementById("beans");
-            beanField.innerHTML = Array.from({ length: 18 }, (_, index) => {
-                const left = (index * 47 + 8) % 96;
-                const delay = 0.25 + (index % 7) * 0.11;
-                const duration = 1.1 + (index % 5) * 0.16;
-                const rotation = 180 + (index * 37) % 540;
-                const scale = 0.7 + (index % 4) * 0.15;
-                return `<i style="left:${left}%;--d:${delay.toFixed(2)}s;--t:${duration.toFixed(2)}s;--r:${rotation}deg;--s:${scale.toFixed(2)}">${beans}</i>`;
-            }).join("");
-            themeButton.classList.add("spin");
-            void pour.offsetWidth;
-            pour.classList.add("go");
-            window.setTimeout(() => setTheme(nextTheme), 900);
-            window.setTimeout(() => {
-                pour.className = "";
-                brewing = false;
-                themeButton.classList.remove("spin");
-            }, 2100);
         });
     }
 
@@ -92,32 +70,35 @@
     moveIndicator(Boolean(previousPage && previousPage.origin === window.location.origin));
     window.addEventListener("resize", () => moveIndicator());
 
-    const boot = document.getElementById("boot");
-    let hasBooted = Boolean(previousPage && previousPage.origin === location.origin);
-    try {
-        hasBooted = hasBooted || sessionStorage.getItem("jp-booted") === "1";
-        sessionStorage.setItem("jp-booted", "1");
-    } catch (error) {
-        // Storage-blocked browsers still skip the intro on internal navigation.
-        if (!(error instanceof DOMException)) throw error;
+    const steps = document.querySelector(".landing-steps");
+    if (steps && "IntersectionObserver" in window && !reducedMotion.matches) {
+        const reveal = new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                reveal.unobserve(entry.target);
+                if (!reducedMotion.matches) entry.target.classList.add("is-revealed");
+            }
+        });
+        for (const card of steps.children) {
+            if (card.getBoundingClientRect().top >= window.innerHeight) reveal.observe(card);
+        }
+        window.addEventListener("pagehide", () => reveal.disconnect(), { once: true });
     }
-    if (boot && (hasBooted || matchMedia("(prefers-reduced-motion: reduce)").matches)) {
-        boot.remove();
-    } else if (boot) {
-        boot.classList.add("is-starting");
-        const bootMessage = boot.querySelector("#bmsg");
-        const bootSteps = ["Grinding the beans", "Heating the water", "Brewing your workspace"];
-        let bootStep = 0;
-        const bootStepTimer = bootMessage ? window.setInterval(() => {
-            bootStep = (bootStep + 1) % bootSteps.length;
-            bootMessage.textContent = bootSteps[bootStep];
-        }, 300) : null;
-        window.setTimeout(() => {
-            if (bootStepTimer !== null) window.clearInterval(bootStepTimer);
-            boot.classList.add("out");
-            window.setTimeout(() => boot.remove(), 500);
-        }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900);
+
+    function feedback(control) {
+        if (!control || reducedMotion.matches) return;
+        control.classList.remove("jp-feedback");
+        void control.offsetWidth;
+        control.classList.add("jp-feedback");
     }
+    document.addEventListener("click", event => {
+        if (event.target instanceof Element) feedback(event.target.closest("a.btn[target='_blank']"));
+    });
+    document.addEventListener("submit", event => feedback(event.submitter));
+    document.addEventListener("change", event => {
+        if (event.target.matches("select[name='status']")) feedback(event.target);
+    });
+
     const offlineScreen = document.getElementById("offline-screen");
     if (offlineScreen) {
         const updateOfflineScreen = () => {

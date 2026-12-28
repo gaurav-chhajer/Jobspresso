@@ -34,6 +34,7 @@
       if (hash === 'preferences') document.getElementById('preferences')?.scrollIntoView();
     };
     window.addEventListener('hashchange', select);
+    if (document.getElementById('company-error')) location.hash = 'companies';
     select();
     // Hidden required controls must be reachable when the browser reports errors.
     document.getElementById('settings-form')?.addEventListener('invalid', event => {

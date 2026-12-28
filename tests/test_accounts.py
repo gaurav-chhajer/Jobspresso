@@ -1,3 +1,4 @@
+import io
 import re
 import smtplib
 import unittest
@@ -5,7 +6,7 @@ from datetime import datetime,timedelta,timezone
 from unittest.mock import patch
 
 from werkzeug.security import check_password_hash
-from backend import accounts,pipeline_skeleton as pipeline
+from backend import accounts, matching_tasks, pipeline_skeleton as pipeline
 from scripts.run_local_email import send_digest
 from tests import test_web_flows
 
@@ -101,6 +102,48 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(tuple(account), (0, 1))
         self.assertEqual(self.conn.execute("SELECT subscriptions_configured FROM user_settings").fetchone()[0], 0)
         self.assertEqual(self.post("/register", self.form("tester@example.test", code)).status_code, 400)
+
+    def test_signup_to_first_upload_and_company_choice(self):
+        self.assertIn(b"Step 1 of 3", self.client.get("/register").data)
+        email = "tester@example.test"
+        requested = self.post("/register/code", {"email": email})
+        self.assertIn(b"Step 2 of 3", requested.data)
+        self.assertIn(b'value="tester@example.test"', requested.data)
+        form = self.form(email, self.mail.call_args.args[2].split("\n\n")[-1])
+        mismatch = self.post("/register", dict(form, confirmation=""))
+        self.assertEqual(mismatch.status_code, 400)
+        self.assertIn(b'aria-describedby="confirmation-error"', mismatch.data)
+        self.assertNotIn(form["code"].encode(), mismatch.data)
+        created = self.post("/register", form)
+        self.assertEqual(created.location, "/login?next=/resume")
+        signed_in = self.post("/login", dict(email=email, password=TEST_PASSWORD, next="/resume"))
+        self.assertEqual(signed_in.location, "/resume")
+        editor = self.client.get(signed_in.location)
+        self.assertIn(b"Step 3 of 3", editor.data)
+        self.assertIn(b"Any available company", editor.data)
+        invalid = self.post("/resume", dict(resume_file=(io.BytesIO(b"bad"), "bad.exe"), consent="on"))
+        self.assertIn(b'aria-describedby="resume_file-error"', invalid.data)
+        upload = (io.BytesIO(b"Python and SQL projects"), "resume.txt")
+        saved = self.post("/resume", dict(resume_file=upload, consent="on"))
+        self.assertEqual(saved.location, "/jobs")
+        self.assertIn(b"Matching pending", self.client.get(saved.location).data)
+        settings = test_web_flows.WebFlowTests.settings_data(self)
+        settings.update(name="Tester", email=email, company_scope="selected", companies=[])
+        self.assertEqual(self.post("/settings", settings).status_code, 302)
+        self.assertIn(b"Matching is paused", self.client.get("/settings").data)
+        invalid = self.post("/settings", dict(settings, companies=["999999"]))
+        self.assertIn(b'aria-describedby="company-error"', invalid.data)
+        saved = self.post("/settings", dict(settings, companies=["1"]))
+        self.assertEqual(saved.location, "/jobs")
+        task = matching_tasks.claim(self.conn)[0]
+        pipeline.store_score(self.conn, 1, task["user_id"], dict(
+            fit_score=85, reasoning="Good fit", matched_skills=["Python"], missing_requirements=["SQL"]))
+        self.conn.commit()
+        matching_tasks.finish(self.conn, task, "complete", NOW)
+        results = self.client.get(saved.location)
+        self.assertIn(b"Matching complete", results.data)
+        self.assertIn(b"Software Engineer 1", results.data)
+        self.assertNotIn(b"Software Engineer 2", results.data)
 
     def test_public_code_request_does_not_reveal_existing_account(self):
         code = self.invitation()

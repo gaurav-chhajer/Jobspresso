@@ -1,7 +1,6 @@
-.app [hidden] { display: none !important; }
 .app .adm { margin-top: 0; }
-.app .admc h1 { font-size: 26px; }
-.app .admc .stat b { font-size: 26px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.app .admc h1 { font-size: var(--size-section); }
+.app .admc .stat b { font-size: var(--size-section); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .app .admc .stat { min-width: 0; }
 .app .admc .row { display: flex; justify-content: space-between; gap: 16px; }
 .app .admc .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -40,7 +39,7 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 @media(max-width:720px) {
   .app .app-footer { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
   .app .admc { min-width: 0; }
-  .app .primary-nav a { font-size: 12px; padding-inline: 3px; }
+  .app .primary-nav a { font-size: var(--size-xs); padding-inline: 3px; }
   .app .settings-tabs { position: static; grid-auto-flow: unset; }
   .app .kgrid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .app .kgrid .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
@@ -62,9 +61,9 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .app .co-health { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
 .app .co-health-item { display: flex; align-items: center; gap: 10px; }
 .app .co-health-item div { display: grid; }
-.app .co-health-item small, .app .co-src, .app .co-tbl td small { color: var(--muted); font-size: .8rem; font-weight: 500; }
+.app .co-health-item small, .app .co-src, .app .co-tbl td small { color: var(--muted); font-size: var(--size-xs); font-weight: 500; }
 .app .co-help { margin-left: auto; margin-block: 0; }
-.app .co-help summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+.app .co-help summary { cursor: pointer; color: var(--muted); font-size: var(--size-sm); }
 .app .co-help p { flex-basis: 100%; max-width: 62ch; margin: 8px 0 0; }
 .app .co-health:has(.co-help[open]) { align-items: flex-start; }
 
@@ -73,20 +72,20 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .app .co-search input { flex: 1; min-width: 0; }
 .app .co-filter-panel { flex: 1 1 100%; order: 3; min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .app .co-filter-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.app .co-filter-panel .sub { margin: 4px 0 16px; font-size: .85rem; }
+.app .co-filter-panel .sub { margin: 4px 0 16px; font-size: var(--size-sm); }
 .app .co-filters { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
-.app .co-filters legend { padding: 0 0 8px; font-size: .85rem; font-weight: 600; }
+.app .co-filters legend { padding: 0 0 8px; font-size: var(--size-sm); font-weight: 600; }
 .app .co-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 720px) {
   .app .co-filters { flex-wrap: wrap; }
   .app .co-chip { flex: none; min-height: 44px; }
 }
-.app .co-chip { font: 600 .88rem var(--f); padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
+.app .co-chip { font: 600 var(--size-sm) var(--font-body); padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
 .app .co-chip b { margin-left: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .app .co-chip.warn b { color: var(--accent); }
 .app .co-chip[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
 .app .co-chip[aria-pressed="true"] b { color: var(--accent); }
-.app .co-sort { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: .85rem; color: var(--muted); }
+.app .co-sort { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: var(--size-sm); color: var(--muted); }
 .app .co-controls .sub { flex: 1 1 100%; order: 4; margin: 0; }
 
 .app .admc .co-tbl { min-width: 0; table-layout: auto; }
@@ -95,12 +94,12 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .app .co-tbl td:first-child { min-width: 200px; }
 .app .co-tbl td small { display: block; margin-top: 2px; }
 .app .co-tbl td.num small { white-space: nowrap; }
-.app .co-name { display: block; font-size: 1rem; }
+.app .co-name { display: block; font-size: var(--size-body); }
 .app .co-tbl .badge { margin: 6px 0 0; }
 .app .co-row:hover { background: var(--soft); }
 .app .co-act { text-align: right; white-space: nowrap; }
 .app .co-row[hidden] { display: none; }
-.app .pill2 { display: inline-block; white-space: nowrap; font-size: .78rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); }
+.app .pill2 { display: inline-block; white-space: nowrap; font-size: var(--size-xs); font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); }
 .app .pill2.on { background: var(--soft); color: var(--text); border-color: var(--accent); }
 .app .pill2.off { color: var(--muted); }
 .app .hstate { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
@@ -108,7 +107,7 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 
 .app .co-drawer { width: min(520px, calc(100vw - 32px)); }
 .app .co-sec { padding: 16px 0; border-top: 1px solid var(--line); }
-.app .co-sec h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; }
+.app .co-sec h3 { font-size: var(--size-xs); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; }
 .app .co-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 .app .co-dl dt { color: var(--muted); } .app .co-dl dd { margin: 0; font-weight: 600; }
 
@@ -119,9 +118,9 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
   .app .co-tbl, .app .co-tbl tbody { display: block; }
   .app .co-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 14px; margin-bottom: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
   .app .co-row[hidden] { display: none; }
-  .app .co-tbl td { display: block; padding: 0; border: 0; min-width: 0 !important; }
+  .app .co-tbl td { display: block; padding: 0; border: 0; min-width: 0; }
   .app .co-tbl td:first-child, .app .co-tbl td[data-label="Fetch health"], .app .co-act { grid-column: 1 / -1; }
-  .app .co-tbl td[data-label]:not(:first-child)::before { content: attr(data-label); display: block; color: var(--muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 2px; }
+  .app .co-tbl td[data-label]:not(:first-child)::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--size-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 2px; }
   .app .co-tbl td.num { text-align: left; }
   .app .co-act { text-align: left; }
   .app .co-act .btn { width: 100%; padding: 9px; }

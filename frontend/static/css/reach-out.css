@@ -1,14 +1,14 @@
 /* Reach out flow. Tokens come from jobspresso.css (--jp-*), so light and dark both work. */
-.app .ro { display: flex; flex-direction: column; gap: 18px; font-size: 16px; }
-.app .ro .btn { border-radius: 12px; font-size: 16px; min-height: 48px; }
-.app .ro .ro-m { font-size: 16px; }
-.app .ro .ro-small { font-size: 13px; }
+.app .ro { display: flex; flex-direction: column; gap: 18px; font-size: var(--size-body); }
+.app .ro .btn { border-radius: 12px; font-size: var(--size-body); min-height: 48px; }
+.app .ro .ro-m { font-size: var(--size-body); }
+.app .ro .ro-small { font-size: var(--size-xs); }
 .app .ro #ro-live:empty { display: none; }
 .app .ro-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
-.app .ro-crumb { margin: 0 0 4px; font-size: 13px; color: var(--jp-mute); }
+.app .ro-crumb { margin: 0 0 4px; font-size: var(--size-xs); color: var(--jp-mute); }
 .app .ro-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; counter-reset: ros; }
 .app .ro-steps li { display: flex; align-items: center; gap: 8px; color: var(--jp-mute); font-weight: 600; counter-increment: ros; }
-.app .ro-steps li::before { content: counter(ros); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--jp-line); font-size: 13px; }
+.app .ro-steps li::before { content: counter(ros); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--jp-line); font-size: var(--size-xs); }
 .app .ro-steps li[aria-current="step"] { color: var(--jp-ink); }
 .app .ro-steps li[aria-current="step"]::before { background: var(--jp-accent); border-color: var(--jp-accent); color: var(--on, #fff); }
 .app .ro-steps li.is-done::before { content: "\2713"; background: var(--jp-ok); border-color: var(--jp-ok); color: var(--on, #fff); }
@@ -28,14 +28,14 @@
 .app .ro-ctx-top { display: flex; align-items: center; gap: 12px; }
 .app .ro-strong { font-weight: 700; }
 .app .ro-m { color: var(--jp-mute); }
-.app .ro-small { font-size: 13px; }
+.app .ro-small { font-size: var(--size-xs); }
 .app .ro-rule { border-top: 1px solid var(--jp-line); padding-top: 10px; margin-top: 4px; }
-.app .ro-lbl { font-size: 13px; font-weight: 700; letter-spacing: .06em; color: var(--jp-mute); }
-.app .ro-chip { align-self: flex-start; display: inline-block; margin: 0; padding: 3px 10px; border-radius: 99px; background: var(--jp-soft); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.app .ro-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--jp-mute); }
+.app .ro-lbl { font-size: var(--size-xs); font-weight: 700; letter-spacing: .06em; color: var(--jp-mute); }
+.app .ro-chip { align-self: flex-start; display: inline-block; margin: 0; padding: 3px 10px; border-radius: 99px; background: var(--jp-soft); font-size: var(--size-xs); font-weight: 600; overflow-wrap: anywhere; }
+.app .ro-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--size-xs); font-weight: 600; color: var(--jp-mute); }
 .app .ro-field select, .app .ro-in { min-height: 44px; padding: 0 12px; border: 1px solid var(--jp-line); border-radius: 10px; background: var(--jp-card); color: var(--jp-ink); font: inherit; width: 100%; }
-.app textarea.ro-in { display: block; padding: 14px; line-height: 1.65; font-size: 15px; resize: vertical; min-height: 280px; }
-.app .ro-b { display: inline-block; margin: 0; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 700; white-space: nowrap; background: var(--jp-soft); color: var(--jp-ink); }
+.app textarea.ro-in { display: block; padding: 14px; line-height: 1.65; font-size: var(--size-sm); resize: vertical; min-height: 280px; }
+.app .ro-b { display: inline-block; margin: 0; padding: 2px 9px; border-radius: 99px; font-size: var(--size-xs); font-weight: 700; white-space: nowrap; background: var(--jp-soft); color: var(--jp-ink); }
 .app .ro-b.is-v { background: var(--jp-okbg); color: var(--jp-ok); }
 .app .ro-b.is-l { background: var(--jp-warnbg); color: var(--jp-warn); }
 .app .ro-b.is-u { background: transparent; border: 1px dashed var(--jp-mute); color: var(--jp-mute); }
@@ -53,7 +53,7 @@
 .app .ro-row label { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; cursor: pointer; line-height: 1.5; overflow-wrap: anywhere; }
 .app .ro-row input[type="checkbox"], .app .ro-check input { width: 20px; height: 20px; accent-color: var(--jp-accent); flex: none; }
 .app .ro-av { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--jp-soft); font-weight: 700; }
-.app .ro-src { font-size: 13px; }
+.app .ro-src { font-size: var(--size-xs); }
 .app .ro-empty { padding: 28px; text-align: center; color: var(--jp-mute); }
 .app .ro-warn { margin: 0; padding: 10px 16px; background: var(--jp-warnbg); color: var(--jp-warn); font-weight: 600; }
 .app .ro-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; background: var(--jp-soft); }
@@ -83,7 +83,7 @@
 .app .ro-prev { overflow: hidden; }
 .app .ro-tabs-line { padding: 0 12px; border-bottom: 1px solid var(--jp-line); }
 .app .ro-prev-head { display: flex; flex-direction: column; gap: 4px; padding: 20px 22px; border-bottom: 1px solid var(--jp-line); overflow-wrap: anywhere; }
-.app .ro-prev-body { padding: 20px 22px; line-height: 1.65; font-size: 15px; overflow-wrap: anywhere; }
+.app .ro-prev-body { padding: 20px 22px; line-height: 1.65; font-size: var(--size-sm); overflow-wrap: anywhere; }
 .app .ro-prev-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 22px 22px; }
 .app .ro-checks { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .app .ro-checks li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

@@ -9,6 +9,7 @@
 {% block content %}
 <section class="page-panel jp-plans" id="reach-out-billing" data-cancel="{{ url_for('reach_out_cancel_subscription') }}"
          data-csrf="{{ csrf_token() }}">
+  {% if config.REACH_OUT_ENABLED %}
   <h1>Get more credits</h1>
   <p>{{ reveals }} email {{ 'reveal' if reveals == 1 else 'reveals' }} and {{ searches }} company {{ 'search' if searches == 1 else 'searches' }} remaining.</p>
   <p>Each account starts with 5 email reveals and 1 company search. One-time pack credits carry forward.</p>
@@ -43,6 +44,10 @@
   <p>Use the email on your Jobspresso account when paying. Your credits are added after we verify your payment.</p>
   {% elif not budget_exhausted %}
   <p>Pack purchases are currently unavailable.</p>
+  {% endif %}
+  {% else %}
+  <h1>Reach Out billing</h1>
+  <p>Reach Out is currently unavailable.</p>
   {% endif %}
   {% if subscription %}
     {% if subscription.cancel_requested %}

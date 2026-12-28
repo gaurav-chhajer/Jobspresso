@@ -3,7 +3,7 @@
 {% macro page_banner(eyebrow,title,description,primary_url,primary_label,secondary_url,secondary_label,art) %}
 {% if setup_pending %}
 {% set eyebrow = 'Get started' %}{% set title = 'Set up your job matches' %}
-{% set description = 'Add your resume and select the companies you want to follow. Your verified account email is used for alerts.' %}
+{% set description = 'Your resume is saved. Choose at least one active company or include all available companies.' if has_resume else 'Upload a resume or paste its text. Use any available company or select employers in Settings.' %}
 {% set primary_url = url_for('resume') ~ '#resume-editor' if not has_resume else url_for('settings_page') ~ '#companies' %}
 {% set primary_label = 'Upload resume' if not has_resume else 'Select companies' %}
 {% set secondary_url = url_for('settings_page') ~ '#companies' if not has_companies and not has_resume else url_for('settings_page') ~ '#profile' %}

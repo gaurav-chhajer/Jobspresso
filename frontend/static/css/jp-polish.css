@@ -1,7 +1,7 @@
 /* Visual layer loaded last. Presentation only. */
 :root{--r:18px;--rs:12px;--sh:0 1px 2px #0002,0 10px 30px -18px #0008;--t:.18s ease}
 html{scroll-behavior:smooth}body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-html body h1{font-size:clamp(1.9rem,4vw,2.75rem);line-height:1.1;letter-spacing:-.035em;text-wrap:balance}
+html body h1{font-size:var(--size-banner);line-height:1.1;letter-spacing:-.035em;text-wrap:balance}
 html body h2{letter-spacing:-.02em;text-wrap:balance}html body p{text-wrap:pretty}
 html body .site-header{position:sticky;top:0;z-index:30;backdrop-filter:blur(14px) saturate(1.4);background:color-mix(in srgb,var(--jp-bg) 82%,transparent);border-bottom:1px solid var(--jp-line)}
 html body .primary-nav a{border-radius:99px;transition:background var(--t),color var(--t)}
@@ -19,26 +19,25 @@ html body input:user-invalid,html body textarea:user-invalid{border-color:#e5604
 html body input[type=file]::file-selector-button{font:inherit;font-weight:700;padding:8px 14px;margin-right:12px;border-radius:10px;border:1px solid var(--jp-line);background:var(--jp-soft);color:var(--jp-ink);cursor:pointer}
 html body .notice[role="status"]{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin-bottom:20px}
 html body .notice[role="status"]>.jp-x{margin-left:auto}
-html body .notice{padding:14px 18px;border:1px solid var(--jp-line);border-left:4px solid var(--jp-accent);border-radius:var(--rs);background:var(--jp-card);animation:jp-in .3s ease both}
-html body .jp-x{background:none;border:0;color:inherit;font-size:22px;min-width:40px;min-height:40px;cursor:pointer}
+html body .notice{padding:14px 18px;border:1px solid var(--jp-line);border-left:4px solid var(--jp-accent);border-radius:var(--rs);background:var(--jp-card)}
+html body .jp-x{background:none;border:0;color:inherit;font-size:var(--size-title);min-width:40px;min-height:40px;cursor:pointer}
 html body :is(.empty,.empty-tile){text-align:center;padding:40px 22px;border:1px dashed var(--jp-line);list-style:none}
-html body :is(.empty,.empty-tile)::before{content:"☕︎";display:block;font-size:34px;color:var(--jp-accent)}
+html body :is(.empty,.empty-tile)::before{content:"☕︎";display:block;font-size:var(--size-page);color:var(--jp-accent)}
 html body :is(.empty,.empty-tile)>*{margin-inline:auto}
 html body .rows>li:not(.empty){border-radius:var(--rs);transition:background var(--t)}
 html body .rows>li:not(.empty):hover{background:color-mix(in srgb,var(--jp-soft) 55%,transparent)}
 html body .tag,html body .co-chip{border-radius:99px}
-html body .tbl{border-collapse:collapse;width:100%}html body .tbl th{text-align:left;font-size:.8rem;color:var(--jp-mute)}
+html body .tbl{border-collapse:collapse;width:100%}html body .tbl th{text-align:left;font-size:var(--size-xs);color:var(--jp-mute)}
 html body .tbl :is(td,th){padding:12px 14px;border-bottom:1px solid var(--jp-line)}html body .tbl tbody tr:hover{background:color-mix(in srgb,var(--jp-soft) 50%,transparent)}
 html body .tw{overflow-x:auto}
 html body dialog{border-radius:22px;max-height:90dvh}html body dialog::backdrop{background:#000a;backdrop-filter:blur(4px)}
-html body dialog[open]{animation:jp-in .22s ease both}
+
 html body [aria-busy=true]::after{content:"";width:15px;height:15px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:jp-spin .7s linear infinite}
 html body .jp-pw{display:block;margin-top:4px;background:none;border:0;color:var(--jp-accent);font:inherit;font-weight:700;min-height:32px;cursor:pointer}
 html body .jp-top{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:20;width:46px;height:46px;border-radius:50%;border:1px solid var(--jp-line);background:var(--jp-card);color:var(--jp-ink);cursor:pointer}
 html body .jp-top[hidden]{display:none}
-@keyframes jp-in{from{opacity:0;transform:translateY(8px)}}@keyframes jp-spin{to{transform:rotate(1turn)}}
+@keyframes jp-spin{to{transform:rotate(1turn)}}
 @media(max-width:640px){html body .page-form .btn,html body .rc-pack .btn{width:100%}html body .tbl :is(td,th){padding:10px 8px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}html body *{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 
 /* Page layouts */
 html body .top2{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin-bottom:24px}
@@ -48,11 +47,11 @@ html body .field,html body .input-label{font-weight:600}
 /* Dashboard, tracker, analytics */
 html body .welcome{padding:clamp(20px,4vw,40px);border-radius:24px;border:1px solid var(--jp-line);background:radial-gradient(120% 140% at 100% 0,color-mix(in srgb,var(--jp-accent) 24%,transparent),transparent 60%),var(--jp-card)}
 html body .stat{padding:20px;border:1px solid var(--jp-line);background:var(--jp-card);font-variant-numeric:tabular-nums}
-html body .bars{gap:10px}html body .bl{font-size:.8rem;color:var(--jp-mute)}
+html body .bars{gap:10px}html body .bl{font-size:var(--size-xs);color:var(--jp-mute)}
 html body .seg{border-radius:99px;overflow:hidden}
 /* Jobs */
 html body .jobs-filters{padding:16px;border:1px solid var(--jp-line);border-radius:var(--r);background:var(--jp-card);box-shadow:var(--sh)}
-html body .jobs-filter-field{font-size:.82rem;font-weight:700;color:var(--jp-mute)}
+html body .jobs-filter-field{font-size:var(--size-sm);font-weight:700;color:var(--jp-mute)}
 html body .jd-sec{padding-block:18px;border-top:1px solid var(--jp-line)}
 html body .jl-nav>*{border-radius:var(--rs)}
 /* Funded */
@@ -72,7 +71,7 @@ html body .wm-state{border-radius:99px}html body .wm-table-wrap{overflow-x:auto}
 html body .jp-filter{max-width:320px;margin:0 0 10px;display:block;width:100%}
 html body tr[hidden]{display:none}
 /* Account, error, unsubscribe */
-html body .err{text-align:center;max-width:560px;margin:8vh auto;padding:32px 20px;animation:jp-in .3s ease both}
+html body .err{text-align:center;max-width:560px;margin:8vh auto;padding:32px 20px}
 html body .ecode{display:inline-block;letter-spacing:.08em;font-weight:700;color:var(--jp-accent,#c96f1e)}
 
 /* Tracker: readable Interview column in both themes; even summary row */
@@ -159,3 +158,57 @@ html body .jp-auth-aside h1,html body .jp-auth-aside h2{color:#fff8f0;-webkit-te
 
 /* Phones: wide tables scroll sideways instead of squashing text */
 @media(max-width:640px){html body .app main table{display:block;max-width:100%;overflow-x:auto}html body .app main table :is(td,th){white-space:nowrap}}
+
+html body .app .logo-tile,
+html body .app .btn.p {
+  color: var(--jp-on-accent);
+}
+
+html body .app :is(input:not([type=hidden]), select, textarea) {
+  border-color: var(--jp-control);
+}
+
+html body .app :is(input, textarea)::placeholder {
+  color: var(--jp-mute);
+  opacity: 1;
+}
+
+html body .app :focus-visible {
+  outline: 2px solid var(--jp-accent);
+  outline-offset: 3px;
+}
+
+.app .setup-progress {
+  color: var(--jp-accent);
+  font-weight: 650;
+  font-size: var(--size-sm);
+}
+.app .field-error, .app .jp-auth-field .field-error {
+  display: block;
+  margin: 6px 0;
+  color: var(--jp-danger);
+  font-size: var(--size-sm);
+  line-height: 1.5;
+}
+html body .app [aria-invalid="true"] {
+  outline: 2px solid var(--jp-danger);
+  outline-offset: 2px;
+}
+
+.app .jp-feedback,
+.app .notice[role="status"],
+.app #job-selection-status:not(:empty) {
+  animation: jp-feedback 200ms ease-out;
+}
+@keyframes jp-feedback {
+  from { box-shadow: 0 0 0 3px var(--jp-accent); }
+  to { box-shadow: 0 0 0 0 transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, input::file-selector-button {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

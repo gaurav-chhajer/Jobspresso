@@ -3,6 +3,7 @@
 import hmac
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -33,7 +34,8 @@ def create_app(database_path=None, upload_dir=None):
                         static_folder=str(ROOT / "frontend/static"))
     application.config.update(SECRET_KEY=signing_key, SESSION_COOKIE_SECURE=hosted,
                               MAX_CONTENT_LENGTH=resumes.MAX_UPLOAD_BYTES + 65536,
-                              SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+                              SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                              REACH_OUT_ENABLED=os.environ.get("REACH_OUT_ENABLED", "1") == "1")
     database = Path(database_path) if database_path is not None else ROOT / "data/jobs.db"
     uploads = Path(upload_dir) if upload_dir is not None else ROOT / "data/uploads"
     asset_versions = {
@@ -149,6 +151,11 @@ def create_app(database_path=None, upload_dir=None):
             expected = session.get("csrf", "")
             if not token or not expected or not hmac.compare_digest(token, expected):
                 return "The form expired. Reload the page and try again.", 403
+        if not application.config["REACH_OUT_ENABLED"] and request.url_rule is not None:
+            if request.url_rule.rule.startswith("/jobs/<int:job_id>/reach-out") or request.endpoint in {
+                "reach_out_join_waitlist", "reach_out_create_subscription", "reach_out_checkout",
+            }:
+                return "Reach Out is currently unavailable.", 404
 
     @application.route("/score", methods=["POST"])
     def deterministic_score_api():
@@ -451,7 +458,7 @@ def create_app(database_path=None, upload_dir=None):
                     application.logger.warning("Job description unavailable (job_id=%s)", data["selected"]["job_id"])
                     data["selected"]["description"] = "The saved posting has no usable description. Read the source posting before applying."
         mark_time("details")
-        data['reach_out_enabled'] = bool(g.account)
+        data['reach_out_enabled'] = bool(g.account) and application.config["REACH_OUT_ENABLED"]
         if data['reach_out_enabled']:
             from backend.reach_out import decorate_matches
             stamp = utc_now()
@@ -593,6 +600,7 @@ def create_app(database_path=None, upload_dir=None):
             message = ("Settings are temporarily unavailable. Please try again later." if hosted else
                        "Initialize the local database first.")
             return render("settings", dict(data, message=message), 409)
+        checking_companies = False
         try:
             name, email = request.form.get("name", "").strip(), request.form.get("email", "").strip()
             university = request.form.get("university", "").strip()
@@ -608,6 +616,7 @@ def create_app(database_path=None, upload_dir=None):
             if cadence not in ("daily", "weekly", "off") or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", send_time) or zone not in ("Asia/Kolkata", "UTC"):
                 raise ValueError("Invalid email schedule preference")
             minimum = store.integer(request.form.get("min_score", "60"), 0, 100)
+            checking_companies = True
             company_scope = request.form.get("company_scope")
             if company_scope is None:
                 company_ids = set(data["subscriptions"])
@@ -627,6 +636,7 @@ def create_app(database_path=None, upload_dir=None):
                 if company_scope not in ("any", "selected"):
                     raise ValueError("Choose a valid company preference")
                 subscriptions_configured = int(company_scope == "selected")
+            checking_companies = False
             preferences = {}
             for key in ("roles", "locations"):
                 raw = ",".join(request.form.getlist(key)) if key == "locations" else request.form.get(key, "")
@@ -692,12 +702,17 @@ def create_app(database_path=None, upload_dir=None):
                 if matching_changed:
                     matching_tasks.enqueue(conn, user_id, 'preferences' if preferences != data['preferences'] else 'companies', utc_now())
         except ValueError as error:
-            data["message"] = str(error)
+            if checking_companies:
+                data["company_error"] = str(error)
+            else:
+                data["message"] = str(error)
             return render("settings", data, 400)
         except sqlite3.IntegrityError:
             data["message"] = "The profile could not be saved. Check whether that email is already used."
             return render("settings", data, 409)
         flash("Profile, company choices, and preferences saved.")
+        if not data["has_companies"] and data["has_resume"] and (company_ids or not subscriptions_configured):
+            return redirect(url_for("jobs"))
         return redirect(url_for("settings_page"))
 
     @application.route("/resume", methods=["GET", "POST"])
@@ -738,21 +753,29 @@ def create_app(database_path=None, upload_dir=None):
             return render("resume", data)
         if not data["user"]:
             return redirect(url_for("settings_page"))
+        field = "consent"
         try:
             if request.form.get("consent") != "on":
                 raise ValueError("Confirm local storage and use of your resume for matching")
             upload = request.files.get("resume_file")
             content, suffix = None, None
             if upload and upload.filename:
+                field = "resume_file"
                 text, content, suffix = resumes.read_upload(upload)
                 source_name = secure_filename(upload.filename)[:200] or "Uploaded resume"
             else:
+                field = "resume_text"
                 text = resumes.validate_text(request.form.get("resume_text", ""))
                 source_name = "Text editor"
             changed = resumes.save_version(conn, data["user"], text, source_name, utc_now(), uploads, content, suffix)
         except ValueError as error:
-            data["message"] = str(error)
+            data.update(error_field=field, field_error=str(error))
             return render("resume", data, 400)
+        if not data["has_resume"]:
+            flash("Resume saved. Review the extracted text on the Resume page.")
+            if not data["has_companies"]:
+                return redirect(url_for("settings_page", _anchor="companies"))
+            return redirect(url_for("jobs"))
         flash("Resume saved. Because your resume changed, previous matches are temporarily hidden while they are rescored against your new resume. Updated matches will appear as automatic matching runs. Your previous scores are retained." if changed else "Resume is unchanged.")
         return redirect(url_for("resume"))
 

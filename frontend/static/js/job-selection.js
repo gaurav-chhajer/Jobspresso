@@ -19,7 +19,7 @@
   }
   list.classList.add('js-tiles');
   const tiles = [...list.querySelectorAll('[data-company-panel]')];
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let activeRole = '';
   const roleSelector = id => `[data-role-id="${CSS.escape(id)}"]`;
   function syncPanel() {
@@ -126,7 +126,7 @@
       } else {
         openTile(tile);
         status.textContent = 'Showing roles for ' + (tile.querySelector('.co-name')?.textContent || 'this company') + '.';
-        window.requestAnimationFrame(() => tile.scrollIntoView({block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth'}));
+        window.requestAnimationFrame(() => tile.scrollIntoView({block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth'}));
       }
       return;
     }

@@ -1,0 +1,80 @@
+:root {
+  --font-heading: Georgia, serif;
+  --font-body: "Segoe UI", system-ui, sans-serif;
+  --size-xs: 0.75rem;
+  --size-sm: 0.875rem;
+  --size-body: 1rem;
+  --size-lead: 1.125rem;
+  --size-title: 1.25rem;
+  --size-section: 1.5rem;
+  --size-page: 1.875rem;
+  --size-display: 2.375rem;
+  --size-hero: 3rem;
+  --size-fluid: clamp(var(--size-section), 3vw, var(--size-display));
+  --size-banner: clamp(var(--size-page), 5vw, var(--size-hero));
+  --size-error: clamp(5rem, 22vw, 9rem);
+
+  color-scheme: light;
+  --jp-bg: #fff9f3;
+  --jp-card: #fffdf9;
+  --jp-ink: #321d17;
+  --jp-mute: #685244;
+  --jp-line: #e8d9cd;
+  --jp-control: #916f59;
+  --jp-soft: #f4e7d9;
+  --jp-accent: #924408;
+  --jp-accent-dark: #733204;
+  --jp-on-accent: #ffffff;
+  --jp-ok: #20573e;
+  --jp-okbg: #e3f0e5;
+  --jp-warn: #78400c;
+  --jp-warnbg: #f9e9d5;
+  --jp-danger: #902e24;
+  --jp-shadow: 0 12px 35px rgba(65,39,25,.07);
+
+  /* Shared names used by page and component rules. */
+  --bg: var(--jp-bg);
+  --card: var(--jp-card);
+  --surface: var(--jp-card);
+  --ink: var(--jp-ink);
+  --text: var(--jp-ink);
+  --mute: var(--jp-mute);
+  --muted: var(--jp-mute);
+  --soft: var(--jp-soft);
+  --line: var(--jp-line);
+  --acc: var(--jp-accent);
+  --accent: var(--jp-accent);
+  --accbg: var(--jp-soft);
+  --on: var(--jp-on-accent);
+  --jp-pop: var(--jp-accent);
+  --pop: var(--jp-accent);
+  --ok: var(--jp-ok);
+  --okbg: var(--jp-okbg);
+  --warn: var(--jp-warn);
+  --warnbg: var(--jp-warnbg);
+  --side: #4a2b20;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --jp-bg: #321d17;
+  --jp-card: #482b23;
+  --jp-ink: #fff8f0;
+  --jp-mute: #e2c9b9;
+  --jp-line: #64473b;
+  --jp-control: #c39a82;
+  --jp-soft: #60351d;
+  --jp-accent: #ffad5c;
+  --jp-accent-dark: #ffca91;
+  --jp-on-accent: #321d17;
+  --jp-ok: #b5e8ce;
+  --jp-okbg: #244d3a;
+  --jp-warn: #ffd09c;
+  --jp-warnbg: #5a3522;
+  --jp-danger: #ffafa2;
+  --jp-shadow: 0 16px 38px rgba(10,5,3,.18);
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading);
+}
