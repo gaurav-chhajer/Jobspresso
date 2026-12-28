@@ -1,6 +1,6 @@
 :root {
-  --font-heading: Georgia, serif;
-  --font-body: "Segoe UI", system-ui, sans-serif;
+  --font-heading: "Palatino Linotype", "Book Antiqua", Palatino, serif;
+  --font-body: "Trebuchet MS", system-ui, sans-serif;
   --size-xs: 0.75rem;
   --size-sm: 0.875rem;
   --size-body: 1rem;
@@ -57,22 +57,22 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --jp-bg: #321d17;
-  --jp-card: #482b23;
-  --jp-ink: #fff8f0;
-  --jp-mute: #e2c9b9;
-  --jp-line: #64473b;
-  --jp-control: #c39a82;
-  --jp-soft: #60351d;
-  --jp-accent: #ffad5c;
-  --jp-accent-dark: #ffca91;
-  --jp-on-accent: #321d17;
+  --jp-bg: #211b18;
+  --jp-card: #302722;
+  --jp-ink: #f9efe5;
+  --jp-mute: #cebcb0;
+  --jp-line: #50413a;
+  --jp-control: #a78f80;
+  --jp-soft: #41322a;
+  --jp-accent: #e9b488;
+  --jp-accent-dark: #f6caa5;
+  --jp-on-accent: #211b18;
   --jp-ok: #b5e8ce;
   --jp-okbg: #244d3a;
   --jp-warn: #ffd09c;
   --jp-warnbg: #5a3522;
   --jp-danger: #ffafa2;
-  --jp-shadow: 0 16px 38px rgba(10,5,3,.18);
+  --jp-shadow: 0 16px 38px rgba(10,5,3,.28);
 }
 
 h1, h2, h3, h4, h5, h6 {
