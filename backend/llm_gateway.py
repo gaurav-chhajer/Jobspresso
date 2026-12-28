@@ -57,12 +57,12 @@ def _positive_environment(name):
     return int(raw)
 
 
-def _openai_compatible(url, key, model, prompt):
+def _openai_compatible(url, key, model, prompt, *, system_prompt=None):
     response = requests.post(url, headers={"Authorization": "Bearer " + key,
                               "Content-Type": "application/json"}, json={
         "model": model, "temperature": 0, "max_tokens": 350,
         "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": _SYSTEM_PROMPT},
+        "messages": [{"role": "system", "content": system_prompt or _SYSTEM_PROMPT},
                      {"role": "user", "content": prompt}],
     }, timeout=20)
     try:

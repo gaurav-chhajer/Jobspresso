@@ -506,6 +506,40 @@ class AdminIntegrationTests(unittest.TestCase):
         response=self.client.get('/admin/area/quality')
         self.assertIn(b'Strong (80+)',response.data)
 
+    def test_score_quality_surfaces_saved_review_clauses_and_failed_tasks(self):
+        self.conn.execute("""UPDATE scores SET is_stale=0, deterministic_json=?
+                            WHERE job_id=1""",
+                          ('{"requirement_coverage":{"needs_review":["Python programming"]}}',))
+        self.conn.execute("""INSERT INTO matching_tasks(user_id,reason,status,last_error,updated_at)
+                            SELECT user_id,'backlog','failed','scoring_failed','2026-12-01T00:00:00Z'
+                            FROM scores WHERE job_id=1 LIMIT 1""")
+        self.conn.commit()
+        response = self.client.get('/admin/area/quality')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Python programming', response.data)
+        self.assertIn(b'Check resume evidence for', response.data)
+        self.assertIn(b'Inspect the scoring worker error', response.data)
+
+    def test_score_review_rejects_invented_evidence_and_preserves_saved_score(self):
+        row = self.conn.execute('SELECT id,user_id,fit_score FROM scores WHERE job_id=1').fetchone()
+        self.conn.execute('UPDATE scores SET is_stale=0 WHERE id=?', (row['id'],))
+        self.conn.execute("UPDATE users SET resume_text='Built Python services' WHERE id=?", (row['user_id'],))
+        self.conn.commit()
+        with patch.object(pipeline, 'GROQ_API_KEY', 'synthetic'), \
+                patch.object(pipeline, 'extract_job_description', return_value='Python required'), \
+                patch('backend.llm_gateway._openai_compatible') as provider:
+            provider.return_value = ('{"verdict":"supported","requirement":"Python required",'
+                                     '"evidence":"Built Python services","rationale":"Relevant experience"}', 10, 10)
+            response = self.post('/admin/quality/review', {'score_id': str(row['id'])})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json['review']['verdict'], 'supported')
+            provider.return_value = ('{"verdict":"supported","requirement":"Python required",'
+                                     '"evidence":"Ten years of Python","rationale":"Relevant experience"}', 10, 10)
+            response = self.post('/admin/quality/review', {'score_id': str(row['id'])})
+            self.assertEqual(response.status_code, 502)
+        self.assertEqual(self.conn.execute('SELECT fit_score FROM scores WHERE id=?',
+                                           (row['id'],)).fetchone()[0], row['fit_score'])
+
     def test_resume_improvement_is_admin_only_and_uses_only_groq_slots_three_to_seven(self):
         from backend import resume_improvement
         self.assertIn(b'Draft resume for this job', self.client.get('/jobs?job=1').data)

@@ -1,6 +1,7 @@
 """Database-backed administration. All mutations are authorized and audited."""
 
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -388,6 +389,45 @@ def register_routes(app, connection, context, now, database, uploads):
             section('Onboarding reminders', ('Sent','Unconfirmed attempts'), 'SELECT SUM(sent_at IS NOT NULL),SUM(sent_at IS NULL) FROM onboarding_reminders')
             section('No-match reminders', ('User ID','Sent count','Last sent'), 'SELECT user_id,sent_count,last_reminder_at FROM match_reminders ORDER BY last_reminder_at DESC')
         elif page == 'quality':
+            from backend import matching_extraction
+
+            section('Failed scoring tasks', ('User ID', 'Recorded', 'Suggested next check'), """
+                SELECT user_id,updated_at,'Inspect the scoring worker error before requeuing'
+                FROM matching_tasks WHERE status='failed' AND last_error='scoring_failed'
+                ORDER BY updated_at DESC,user_id
+                """)
+            review_rows = conn.execute("""
+                WITH recent AS (
+                    SELECT id,job_id,deterministic_json FROM scores
+                    WHERE is_stale=0 AND deterministic_json IS NOT NULL
+                    ORDER BY id DESC LIMIT 100
+                )
+                SELECT recent.id,j.title,clause.value
+                FROM recent JOIN jobs j ON j.id=recent.job_id
+                JOIN json_each(CASE WHEN json_valid(recent.deterministic_json)
+                    THEN recent.deterministic_json END,'$.requirement_coverage.needs_review') clause
+                WHERE clause.type='text' AND length(clause.value) BETWEEN 1 AND 200
+                ORDER BY recent.id DESC,clause.key LIMIT 30
+                """).fetchall()
+            suggestions = []
+            section('Recent scores available for audit', ('Score ID', 'Job', 'Saved score'), """
+                SELECT s.id,j.title,s.fit_score FROM scores s JOIN jobs j ON j.id=s.job_id
+                WHERE s.is_stale=0 ORDER BY s.id DESC
+                """, paged=True)
+            for score_id, title, clause in review_rows:
+                requirements = matching_extraction.extract_jd_requirements('Requirements\n' + clause)
+                skills = sorted({skill for item in requirements for skill in item['skills']})
+                unknown = sorted({term for item in requirements for term in item['unknown_skills']})
+                if unknown:
+                    suggestion = 'Check taxonomy mapping for ' + ', '.join(unknown)
+                elif skills:
+                    suggestion = 'Check resume evidence for ' + ', '.join(skills)
+                else:
+                    suggestion = 'Review the full job description to classify this clause'
+                suggestions.append((score_id, title, clause, suggestion))
+            data['sections'].append(dict(title='Recent requirements needing review',
+                columns=('Score ID', 'Job', 'Saved requirement excerpt', 'Suggested next check'),
+                rows=suggestions))
             section('Score ratings by score band', ('Band','Helpful','Not accurate'), '''SELECT CASE WHEN fit_score IS NULL THEN 'Historical score unavailable'
                 WHEN fit_score>=80 THEN 'Strong (80+)' WHEN fit_score>=60 THEN 'Good (60–79)' ELSE 'Stretch (<60)' END band,
                 SUM(rating=1),SUM(rating=-1) FROM score_feedback GROUP BY band''')
@@ -467,6 +507,42 @@ def register_routes(app, connection, context, now, database, uploads):
                 audit(conn,g.user['id'],action+'_email','user',user_id,now(),'accepted by email provider')
             flash('Email accepted by the provider. Inbox delivery is not confirmed.')
         return destination('users')
+
+    @routes.post('/admin/quality/review')
+    def review_score():
+        from backend import groq_requirement_assessor, llm_gateway, score_review
+
+        try:
+            score_id = store.integer(request.form.get('score_id', ''), 1, 2147483647)
+        except ValueError as error:
+            return str(error), 400
+        conn = connection()
+        row = conn.execute("""SELECT j.*,u.resume_text,s.fit_score FROM scores s
+            JOIN jobs j ON j.id=s.job_id JOIN users u ON u.id=s.user_id
+            WHERE s.id=? AND s.is_stale=0 AND u.active=1""", (score_id,)).fetchone()
+        if row is None:
+            return 'Current score unavailable.', 404
+        description = pipeline.extract_job_description(row)
+        excerpt = '\n'.join(line for line in row['resume_text'].splitlines()
+                            if '@' not in line)[0:4000]
+        if not description.strip() or not excerpt.strip():
+            return 'Job description and resume evidence are required.', 422
+        key = pipeline.GROQ_API_KEY.strip()
+        model = os.environ.get('GROQ_MODEL', groq_requirement_assessor.DEFAULT_MODEL).strip()
+        if not key or not model:
+            return 'Groq review is unavailable.', 503
+        try:
+            result = score_review.review(description[:8000], excerpt, row['fit_score'],
+                                         api_key=key, model=model)
+        except (requests.RequestException, llm_gateway.ProviderUnavailable, ValueError,
+                KeyError, IndexError, TypeError) as error:
+            current_app.logger.warning('Score review failed (%s)', type(error).__name__)
+            return 'Groq could not provide a verified review response.', 502
+        with conn:
+            audit(conn, g.user['id'], 'review_score', 'score', score_id, now())
+        response = current_app.json.response({'score_id': score_id, 'review': result})
+        response.headers['Cache-Control'] = 'no-store'
+        return response
 
     @routes.post('/admin/queue/action')
     def queue_action():
