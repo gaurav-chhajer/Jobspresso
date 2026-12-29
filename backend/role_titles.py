@@ -330,6 +330,12 @@ def _alias_index(families):
     for terms, index in cores:
         if terms:
             indexed.setdefault(terms, index)
+    for index, entry in enumerate(families):
+        name = entry.get("family", "")
+        terms = title_terms(name)
+        if terms:
+            indexed.setdefault(terms, index)
+            max_words = max(max_words, len(_title_words(name)))
     return indexed, max_words
 
 

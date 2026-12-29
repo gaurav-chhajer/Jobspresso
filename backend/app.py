@@ -677,7 +677,7 @@ def create_app(database_path=None, upload_dir=None):
                         raise ValueError('Family titles are too long')
                     aliases=[title.strip() for title in re.split(r'[,\n]',raw) if title.strip()]
                     if family or aliases:
-                        families.append(dict(family=family,aliases=aliases))
+                        families.append(dict(family=family,aliases=aliases or [family]))
                 preferences['role_families']=role_titles.validate_custom(families)
             elif request.form.get('family_mode') not in (None,'suggested'):
                 raise ValueError('Invalid family mode')

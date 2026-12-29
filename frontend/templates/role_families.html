@@ -1,16 +1,75 @@
+{% set custom = 'role_families' in preferences %}
+{% set families = role_profile.families if role_profile else [] %}
 <section class="spaced" id="matching-families" aria-labelledby="families-title">
-<div class="hd"><h3 id="families-title">Matching families &amp; titles</h3><span class="tag">{{ role_profile.families|length if role_profile else 0 }} families</span></div>
-<p class="sub">Fetched jobs must match one of these families before Groq compares the full job description with your resume. Your other preferences still apply.</p>
-<div class="pf-pills spaced"><label class="pf-pill"><input type="radio" name="family_mode" value="suggested" {% if 'role_families' not in preferences %}checked{% endif %}><span>Use Groq suggestions</span></label><label class="pf-pill"><input type="radio" name="family_mode" value="custom" {% if 'role_families' in preferences %}checked{% endif %}><span>Customize families</span></label></div>
-{% if not role_profile %}<p class="notice">Groq has not generated families for your current resume yet. Wait for the worker or choose Customize families to enter your own.</p>{% endif %}
-<p class="sub">To edit, select Customize families. Add or remove titles below, or remove a family. Blank rows let you add a family, up to seven. Save with the existing Save changes button.</p>
-{% for index in range(7) %}{% set family=role_profile.families[index] if role_profile and index < role_profile.families|length else none %}
-<details class="spaced" {% if family and index==0 %}open{% endif %}>
-<summary><strong>{{ family.family if family else 'Add a family (slot %d of 7)'|format(index + 1) }}</strong>{% if family %} <span class="co">&middot; {{ family.aliases|length }} titles</span>{% endif %}</summary>
-{% if family %}<div class="chips spaced">{% for title in family.aliases %}<span class="tag">{{ title }}</span>{% endfor %}</div><p class="sub">{{ family.reason }}{% if family.resume_line_ids %} Resume lines: {{ family.resume_line_ids|join(', ') }}.{% endif %}</p>{% endif %}
-<div class="prefs-grid"><label class="field">Family name<span class="inputbox"><input name="family_name_{{ index }}" maxlength="120" value="{{ family.family if family else '' }}" placeholder="e.g. Backend Development"></span></label>
-<label class="field">Job titles<textarea name="family_titles_{{ index }}" maxlength="2500" rows="3" placeholder="One title per line, or separate with commas">{{ family.aliases|join('\n') if family else '' }}</textarea><small>Equivalent titles share one family, for example Software Engineer and Software Developer.</small></label></div>
-{% if family %}<label class="chk"><input type="checkbox" name="family_remove_{{ index }}">Remove this family when saving customizations</label>{% endif %}
-</details>{% endfor %}
-<p class="sub spaced">Custom families stay selected until you change them. Review them after a resume update. Choose Use Groq suggestions and save to restore automatic suggestions. Existing scores are marked for rescoring after a change.</p>
+  <style>
+    #matching-families {border-top:1px solid var(--jp-line);padding-top:24px}
+    #matching-families .family-panel {margin-top:16px;padding:clamp(14px,2vw,22px);border:1px solid var(--jp-line);border-radius:16px;background:var(--jp-card);overflow-wrap:anywhere}
+    #matching-families .family-panel p {margin:6px 0 0}
+    #matching-families .hd {margin-bottom:6px}
+    #matching-families .pf-pills {display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--jp-soft);border-radius:14px;margin:16px 0}
+    #matching-families .pf-pill span {height:100%;min-height:44px;border:1px solid transparent;border-radius:11px;background:transparent;color:var(--jp-mute);padding:8px;text-align:center}
+    #matching-families .pf-pill input:checked+span {background:var(--jp-card);border-color:var(--jp-line);color:var(--jp-ink)}
+    #matching-families .pf-pill input:checked+span::before {content:none}
+    #matching-families .family-tags {display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0}
+    #matching-families .family-tags li {padding:8px 14px;border-radius:20px;background:var(--jp-soft);overflow-wrap:anywhere}
+    #matching-families .family-row {display:flex;align-items:center;gap:10px;margin:8px 0}
+    #matching-families .family-row input[type=text] {flex:1;min-width:0;width:100%;padding:12px 14px;border:1px solid var(--jp-line);border-radius:12px;background:var(--jp-card);color:var(--jp-ink);font:inherit}
+    #matching-families .family-row input:focus-visible {outline:2px solid var(--jp-accent);outline-offset:2px}
+    #matching-families .family-remove {display:flex;align-items:center;gap:6px;cursor:pointer;min-height:44px;font-size:var(--size-sm);color:var(--jp-mute)}
+    #matching-families .family-remove input {width:16px;height:16px;accent-color:var(--jp-accent)}
+    #matching-families .family-row:has(:checked) input[type=text] {text-decoration:line-through;color:var(--jp-mute)}
+    #matching-families .family-add {margin:6px 0 0;color:var(--jp-ink);padding:9px 16px;min-height:42px}
+    #matching-families .family-footer {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    #matching-families .family-footer small {color:var(--jp-mute)}
+    #matching-families [hidden],
+    #matching-families:has([value="suggested"]:checked) .family-custom,
+    #matching-families:has([value="custom"]:checked) .family-suggested {display:none}
+  </style>
+  <div class="hd">
+    <h3 id="families-title">Role categories</h3>
+    {% if families %}<span class="tag">{{ families|length }} {{ 'category' if families|length == 1 else 'categories' }}</span>{% endif %}
+  </div>
+  <p class="sub">Choose the areas you want to work in. We include related job titles in your matches.</p>
+  <div class="pf-pills spaced" role="radiogroup" aria-label="How to choose role categories">
+    <label class="pf-pill"><input type="radio" name="family_mode" value="suggested" {% if not custom %}checked{% endif %}><span>Groq suggestions</span></label>
+    <label class="pf-pill"><input type="radio" name="family_mode" value="custom" {% if custom %}checked{% endif %}><span>Choose manually</span></label>
+  </div>
+  <div class="family-suggested">
+    {% if custom %}
+    <div class="family-panel">
+      <strong>Switch back to automatic matching</strong>
+      <p class="sub">Saving will replace your selected categories with suggestions based on your resume.</p>
+    </div>
+    {% elif not families %}
+    <div class="family-panel">
+      {% if has_resume %}
+      <strong>Waiting for resume suggestions</strong>
+      <p class="sub">Suggested categories will appear here once your resume is processed. You can also select them manually.</p>
+      {% else %}
+      <strong>Get suggestions from your resume</strong>
+      <p class="sub"><a href="{{ url_for('resume') }}#resume-editor">Add your resume</a> to get suggested categories, or enter your own manually.</p>
+      {% endif %}
+    </div>
+    {% else %}
+      <ul class="family-tags">
+        {% for family in families %}<li>{{ family.family }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+  <div class="family-custom">
+    {% for index in range(7) %}
+    {% set family = families[index] if index < families|length else none %}
+    <div class="family-row" data-family-editor>
+      <input type="text" aria-label="Role category {{ index + 1 }}" name="family_name_{{ index }}" maxlength="120" value="{{ family.family if family else '' }}" placeholder="e.g. Backend development">
+      <textarea name="family_titles_{{ index }}" hidden>{{ family.aliases|join('\n') if family else '' }}</textarea>
+      {% if family %}
+      <label class="family-remove"><input type="checkbox" name="family_remove_{{ index }}" aria-label="Remove {{ family.family }}">Remove</label>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <div class="family-footer">
+      <button type="button" class="btn ghost family-add" hidden>+ Add a category</button>
+      <small>Up to 7 categories</small>
+    </div>
+  </div>
 </section>

@@ -7,6 +7,24 @@
     if (!form) return;
 
     const byId = id => document.getElementById(id);
+    const section = byId('matching-families');
+    if (section) {
+      const add = section.querySelector('.family-add');
+      const editors = [...section.querySelectorAll('[data-family-editor]')];
+      for (const [index, editor] of editors.entries()) {
+        const name = editor.querySelector('input');
+        editor.hidden = index > 0 && !name.value && !editor.querySelector('textarea').value;
+      }
+      add.hidden = !editors.some(editor => editor.hidden);
+      add.addEventListener('click', () => {
+        const next = editors.find(editor => editor.hidden);
+        if (!next) return;
+        next.hidden = false;
+        next.querySelector('input').focus();
+        add.hidden = !editors.some(editor => editor.hidden);
+      });
+    }
+
     const MAX_LOCATIONS = 20, MAX_LOCATION_LENGTH = 100, MAX_LIST_LENGTH = 1000, MAX_STIPEND = 10000000;
     const pending = [];     // report text typed but not yet added
     const submitters = [];  // commit pending text before the form is submitted
