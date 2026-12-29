@@ -774,6 +774,20 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                 logger.error('Career description failed: user_id=%s job_id=%s error=%s http_status=%s; candidate deferred',
                              after, item['job']['id'], type(error).__name__,
                              response.status_code if response is not None else 'unavailable')
+                reason = ('transport' if isinstance(error, requests.RequestException) else
+                          'incomplete' if isinstance(error, career_sources.CareerDescriptionIncomplete) else
+                          'invalid_detail')
+                try:
+                    reply = client.call('description-deferred', dict(
+                        user_id=after, job_id=item['job']['id'], fingerprint=item['fingerprint'], reason=reason))
+                    if reply.get('saved') is not True:
+                        raise RuntimeError('Description cooldown was not acknowledged')
+                except HostedInputsChanged:
+                    logger.info('Description inputs changed; latest posting remains eligible')
+                except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError) as write_error:
+                    logger.error('Description cooldown failed (%s); remaining work deferred',
+                                 type(write_error).__name__)
+                    return 1
                 failed = True
                 candidate_failures += 1
                 continue

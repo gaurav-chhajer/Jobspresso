@@ -28,6 +28,7 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_COMPANIES = 1000
 MAX_JOBS = 5000
 MAX_WORK_ITEMS = 5
+DESCRIPTION_COOLDOWN = timedelta(minutes=30)
 SCORE_COVERAGE_PAGE_SIZE = 1000
 MAX_RESCORE_ITEMS = 5000
 NON_SKILL_REQUIREMENTS = frozenset({
@@ -501,10 +502,10 @@ def register_routes(application, connection, database):
                                        ','.join('?' for _ in company_ids) + ')', tuple(company_ids)).fetchone()
             filtering_user = role_titles.filtering_user(user, profile)
             if yc_selected:
-                candidates = pipeline.filter_candidate_jobs(conn, filtering_user)
+                candidates = pipeline.filter_candidate_jobs(conn, filtering_user, skip_deferred=True)
             else:
                 # Scope before loading descriptions and applying expensive preference checks.
-                rows = conn.execute('SELECT j.* ' + pipeline._UNSCORED_JOBS +
+                rows = conn.execute('SELECT j.* ' + pipeline._UNSCORED_JOBS + pipeline.DETAIL_COOLDOWN_FILTER +
                                     ' AND j.company_id IN (' + ','.join('?' for _ in company_ids) + ')',
                                     (*(user['id'],) * 3, *company_ids)).fetchall()
                 candidates = pipeline.filter_jobs_for_user(
@@ -514,7 +515,8 @@ def register_routes(application, connection, database):
             if profile is not None:
                 candidates = role_titles.select(candidates, profile)[:MAX_WORK_ITEMS]
         else:
-            candidates = pipeline.matching_work_batch(conn, user, profile, MAX_WORK_ITEMS if profile else 1)
+            candidates = pipeline.matching_work_batch(
+                conn, user, profile, MAX_WORK_ITEMS if profile else 1, skip_deferred=True)
         if not candidates and (profile is not None or conn.execute(
                 'SELECT 1 FROM user_settings WHERE user_id=? AND subscriptions_configured=1', (user['id'],)).fetchone()):
             return empty_work()
@@ -752,6 +754,30 @@ def register_routes(application, connection, database):
             # the writer lock and fences concurrent input changes afterwards.
         return {"saved": True}
 
+    @routes.post("/description-deferred")
+    def description_deferred():
+        data = body()
+        user_id, job_id = positive_id(data.get('user_id')), positive_id(data.get('job_id'))
+        reason = data.get('reason')
+        if reason not in ('transport', 'incomplete', 'invalid_detail'):
+            raise ValueError('Invalid description failure reason')
+        conn = connection()
+        with run_pipeline.exclusive_cycle(Path(database).parent / 'pipeline.lock'), conn:
+            conn.execute('BEGIN IMMEDIATE')
+            user = eligible_user(conn, user_id)
+            job = conn.execute('SELECT * FROM jobs WHERE id=? AND is_active=1', (job_id,)).fetchone()
+            if (user is None or job is None or
+                    data.get('fingerprint') != fingerprint(work_identity(user, job)) or
+                    job['company_id'] not in matching_tasks.companies_for_user(conn, user_id)):
+                return {'error': 'Inputs changed; description cooldown discarded'}, 409
+            retry_at = (datetime.now(timezone.utc) + DESCRIPTION_COOLDOWN).isoformat()
+            conn.execute("""INSERT INTO job_description_cooldowns (job_id,retry_at,reason)
+                VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE
+                SET retry_at=excluded.retry_at,reason=excluded.reason
+                WHERE julianday(job_description_cooldowns.retry_at)<=julianday('now')""",
+                (job_id, retry_at, reason))
+        return {'saved': True}
+
     @routes.post("/job-unavailable")
     def job_unavailable():
         """Retain history while retiring a worker-verified unavailable posting.
@@ -764,7 +790,7 @@ def register_routes(application, connection, database):
         user_id, job_id = positive_id(data.get('user_id')), positive_id(data.get('job_id'))
         reason = data.get('reason')
         if reason not in ('pwc_detail_403_search_empty', 'workday_detail_403_search_empty',
-                          'official_detail_410'):
+                          'official_detail_410', 'google_detail_job_not_found'):
             raise ValueError('Unsupported unavailability evidence')
         conn = connection()
         with run_pipeline.exclusive_cycle(Path(database).parent / 'pipeline.lock'), conn:
@@ -776,18 +802,27 @@ def register_routes(application, connection, database):
                 return {'error': 'Inputs changed; unavailability discarded'}, 409
             if job['company_id'] not in matching_tasks.companies_for_user(conn, user_id):
                 return {'error': 'Subscription changed; unavailability discarded'}, 409
-            company = conn.execute('SELECT career_source,active FROM companies WHERE id=?', (job['company_id'],)).fetchone()
+            company = conn.execute("""SELECT c.career_source,c.active,b.platform,b.url AS board_url
+                FROM companies c LEFT JOIN ats_board_catalog b
+                ON b.id=c.catalog_board_id AND b.company_id=c.id WHERE c.id=?""",
+                (job['company_id'],)).fetchone()
             raw = json.loads(job['raw_json'])
             from backend.career_sources import SOURCES, WORKDAY
             source = company['career_source']
             valid_source = (company['active'] and source in SOURCES and
                             raw.get('career_source') == source and SOURCES[source][1] != 'blocked')
+            if reason == 'official_detail_410' and company['active'] and source is None:
+                valid_source = (company['platform'] is not None and raw.get('career_source') is None and
+                                raw.get('catalog_platform') == company['platform'] and
+                                raw.get('catalog_board_url') == company['board_url'])
             if reason == 'pwc_detail_403_search_empty':
                 valid_evidence = (source == 'pwc' and
                                   re.fullmatch(r'[0-9]+WD(?:-[0-9]+)?', job['external_id']) is not None)
             elif reason == 'workday_detail_403_search_empty':
                 valid_evidence = (source in WORKDAY and source != 'pwc' and
                                   re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,99}', job['external_id']) is not None)
+            elif reason == 'google_detail_job_not_found':
+                valid_evidence = source == 'google' and re.fullmatch(r'[0-9]{1,30}', job['external_id']) is not None
             else:
                 valid_evidence = valid_source
             if not valid_source or not valid_evidence:
@@ -841,6 +876,7 @@ def register_routes(application, connection, database):
                 raw['employmentType'] = employment
             prepared = dict(job, raw_json=json.dumps(raw), title=title, location=location)
             pipeline.extract_job_description(prepared)
+            conn.execute('DELETE FROM job_description_cooldowns WHERE job_id=?', (job_id,))
             if prepared != dict(job):
                 conn.execute('UPDATE jobs SET raw_json=?,title=?,location=? WHERE id=?',
                              (prepared['raw_json'], title, location, job_id))

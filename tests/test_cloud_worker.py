@@ -316,8 +316,7 @@ class CloudEndpointTests(unittest.TestCase):
         self.conn.execute("UPDATE jobs SET external_id='123WD',raw_json=? WHERE id=1",
                           (json.dumps(dict(career_source='pwc')),))
         self.conn.commit()
-        item = self.item()
-        self.assertEqual(item['job']['id'], 1)
+        item = next(entry for entry in self.call('work').json['items'] if entry['job']['id'] == 1)
         data = dict(user_id=1, job_id=1, fingerprint=item['fingerprint'], reason='pwc_detail_403_search_empty')
         counts = [self.conn.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0]
                   for table in ('jobs', 'scores')]
@@ -331,10 +330,11 @@ class CloudEndpointTests(unittest.TestCase):
         self.assertEqual(counts, [self.conn.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0]
                                   for table in ('jobs', 'scores')])
 
-    def test_verified_workday_and_http_410_retirement_preserve_history(self):
+    def test_verified_workday_google_and_http_410_retirement_preserve_history(self):
         cases = (
             ('postman', 'JR1000052', 'workday_detail_403_search_empty'),
             ('idfc', 'P-226902', 'official_detail_410'),
+            ('google', '90108035430523590', 'google_detail_job_not_found'),
         )
         for source, external_id, reason in cases:
             with self.subTest(reason=reason):
@@ -342,7 +342,7 @@ class CloudEndpointTests(unittest.TestCase):
                                   (external_id, json.dumps(dict(career_source=source))))
                 self.conn.execute('UPDATE companies SET career_source=? WHERE id=1', (source,))
                 self.conn.commit()
-                item = self.item()
+                item = next(entry for entry in self.call('work').json['items'] if entry['job']['id'] == 1)
                 data = dict(user_id=1, job_id=1, fingerprint=item['fingerprint'], reason=reason)
                 self.assertEqual(self.call('job-unavailable', data).json, dict(saved=True))
                 self.assertEqual(self.conn.execute('SELECT is_active FROM jobs WHERE id=1').fetchone()[0], 0)
@@ -356,6 +356,55 @@ class CloudEndpointTests(unittest.TestCase):
         self.conn.execute("UPDATE users SET resume_text='Changed resume' WHERE id=1")
         self.conn.commit()
         self.assertEqual(self.call('job-unavailable', data).status_code, 409)
+
+    def test_official_gone_retires_catalog_posting_only_for_owned_board(self):
+        url = 'https://jobs.smartrecruiters.com/Synthetic'
+        with self.conn:
+            self.conn.execute("""INSERT INTO ats_board_catalog
+                (id,platform,company_name,url,company_id,source_sha256,imported_at)
+                VALUES (1,'smartrecruiters','Synthetic',?,1,?,?)""", (url, '0'*64, NOW.isoformat()))
+            self.conn.execute('UPDATE companies SET catalog_board_id=1 WHERE id=1')
+        for owned in (False, True):
+            with self.subTest(owned=owned):
+                raw = json.dumps(dict(catalog_platform='smartrecruiters',
+                                      catalog_board_url=url if owned else url + 'Other'))
+                self.conn.execute('UPDATE jobs SET raw_json=? WHERE id=1', (raw,))
+                self.conn.commit()
+                item = next(entry for entry in self.call('work').json['items'] if entry['job']['id'] == 1)
+                reply = self.call('job-unavailable', dict(user_id=1, job_id=1,
+                    fingerprint=item['fingerprint'], reason='official_detail_410'))
+                self.assertEqual(reply.status_code, 200 if owned else 400)
+                self.assertEqual(self.conn.execute('SELECT is_active FROM jobs WHERE id=1').fetchone()[0],
+                                 0 if owned else 1)
+
+    def test_description_cooldown_preserves_posting_and_expires(self):
+        item = self.item()
+        job_id = item['job']['id']
+        data = dict(user_id=1, job_id=job_id, fingerprint=item['fingerprint'], reason='incomplete')
+        self.assertEqual(self.call('description-deferred', dict(data, fingerprint='0'*64)).status_code, 409)
+        self.assertEqual(self.call('description-deferred', data).json, {'saved': True})
+        self.assertNotIn(job_id, [entry['job']['id'] for entry in self.call('work').json['items']])
+        self.assertEqual(self.conn.execute('SELECT is_active FROM jobs WHERE id=?', (job_id,)).fetchone()[0], 1)
+        self.conn.execute("UPDATE job_description_cooldowns SET retry_at='2000-01-01T00:00:00+00:00'")
+        self.conn.commit()
+        self.assertIn(job_id, [entry['job']['id'] for entry in self.call('work').json['items']])
+
+    def test_queue_prefers_stored_descriptions_and_keeps_deferred_work_pending(self):
+        from backend import matching_tasks
+        with self.conn:
+            matching_tasks.enqueue(self.conn, 1, 'backlog', NOW)
+            self.conn.execute("UPDATE jobs SET raw_json='{}' WHERE id=1")
+            self.conn.execute("UPDATE jobs SET raw_json=? WHERE id=2",
+                              (json.dumps({'content': 'Python projects and API development'}),))
+        items = self.call('work').json['items']
+        self.assertEqual([entry['job']['id'] for entry in items], [2, 1])
+        self.assertEqual(self.call('score', self.score_data(items[0])).json, {'saved': True})
+        pending = self.call('work').json['items'][0]
+        self.assertEqual(self.call('description-deferred', dict(user_id=1, job_id=1,
+            fingerprint=pending['fingerprint'], reason='transport')).json, {'saved': True})
+        payload = self.call('work').json
+        self.assertEqual(payload['items'], [])
+        self.assertEqual(self.call('complete-empty', payload['empty_task']).json, {'completed': False})
 
     def test_work_is_private_filtered_and_paginated(self):
         payload = self.call("work").json
@@ -1235,7 +1284,8 @@ class CloudRunnerTests(unittest.TestCase):
                       job=dict(id=number, company_id=1, raw_json='{}'), company_name='Synthetic', fingerprint='0' * 64)
                  for number in (1, 2)]
         client.call.side_effect = [dict(companies=[company]), dict(saved=0),
-                                  dict(items=items, next=1), dict(saved=True), dict(items=[], next=None)]
+                                  dict(items=items, next=1), dict(saved=True), dict(saved=True),
+                                  dict(items=[], next=None)]
         with patch.object(pipeline, 'GROQ_API_KEY', 'synthetic'), \
                 patch.object(pipeline, 'fetch_jobs_for_company', return_value=[]), \
                 patch.object(runner.time, 'monotonic', return_value=0), \

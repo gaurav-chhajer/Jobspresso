@@ -1557,11 +1557,11 @@ class CareerDescriptionIncomplete(ValueError):
     """The source has not supplied all required description sections."""
 
 
-class GoogleJobUnavailable(ValueError):
-    """An identity-checked Google page explicitly reports a missing posting.
+class GoogleJobUnavailable(CareerJobUnavailable):
+    """An identity-checked Google page explicitly reports a missing posting."""
 
-    Separate from the PwC-only retirement signal understood by the hosted API.
-    """
+    def __init__(self, message):
+        super().__init__(message, reason='google_detail_job_not_found')
 
 
 def validate_google_description(description):

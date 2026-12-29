@@ -468,18 +468,37 @@ _UNSCORED_JOBS = """
 """
 
 
-def matching_work_batch(conn, user, profile, limit):
-    """Keep title priority while loading descriptions only for shortlisted jobs."""
+DETAIL_COOLDOWN_FILTER = """
+    AND NOT EXISTS (SELECT 1 FROM job_description_cooldowns d
+                    WHERE d.job_id=j.id AND julianday(d.retry_at)>julianday('now'))
+"""
+
+
+def matching_work_batch(conn, user, profile, limit, *, skip_deferred=False):
+    """Prefer stored descriptions while preserving role priority within each group."""
     from backend import role_titles
     user_params = (user['id'],) * 3
     filtering_user = account_filtering_user(conn, role_titles.filtering_user(user, profile))
-    titles = conn.execute("SELECT j.id,j.title " + _UNSCORED_JOBS + " ORDER BY j.id", user_params)
-    ranked = role_titles.select(titles, profile) if profile and profile["status"] == "ready" else titles
+    scope = _UNSCORED_JOBS + (DETAIL_COOLDOWN_FILTER if skip_deferred else "")
+    titles = conn.execute("""
+        SELECT j.id,j.title,CASE WHEN json_valid(j.raw_json) THEN
+            CASE WHEN COALESCE(
+                NULLIF(trim(json_extract(j.raw_json, '$.descriptionHtml')), ''),
+                NULLIF(trim(json_extract(j.raw_json, '$.content')), ''),
+                NULLIF(trim(json_extract(j.raw_json, '$.descriptionPlain')), ''),
+                NULLIF(trim(json_extract(j.raw_json, '$.descriptionBodyPlain')), '')
+            ) IS NOT NULL THEN 1 ELSE 0 END
+            ELSE 0 END AS has_description
+        """ + scope + " ORDER BY has_description DESC,j.id", user_params)
+    if profile and profile["status"] == "ready":
+        ranked = sorted(role_titles.select(titles, profile), key=lambda job: not job["has_description"])
+    else:
+        ranked = titles
     ranked = iter(ranked)
     found = []
     while ids := [row['id'] for row in islice(ranked, 64)]:
         placeholders = ','.join('?' for _ in ids)
-        rows = conn.execute("SELECT j.* " + _UNSCORED_JOBS + f" AND j.id IN ({placeholders})",
+        rows = conn.execute("SELECT j.* " + scope + f" AND j.id IN ({placeholders})",
                             (*user_params, *ids))
         by_id = {row['id']: row for row in filter_jobs_for_user(rows.fetchall(), filtering_user)}
         found.extend(by_id[job_id] for job_id in ids if job_id in by_id)
@@ -494,7 +513,7 @@ def eligible_unscored_job(conn, user, job_id):
     return bool(filter_jobs_for_user(rows.fetchall(), account_filtering_user(conn, user)))
 
 
-def filter_candidate_jobs(conn, user_row):
+def filter_candidate_jobs(conn, user_row, *, skip_deferred=False):
     """
     Pre-scoring filter for a student/fresh-grad audience. Runs two layers
     before anything reaches the (paid) scoring stage:
@@ -510,7 +529,7 @@ def filter_candidate_jobs(conn, user_row):
     obviously-wrong roles out of the scoring queue.
     """
     cur = conn.execute(
-        "SELECT j.* " + _UNSCORED_JOBS,
+        "SELECT j.* " + _UNSCORED_JOBS + (DETAIL_COOLDOWN_FILTER if skip_deferred else ""),
         (user_row["id"], user_row["id"], user_row["id"]),
     )
     return filter_jobs_for_user(cur.fetchall(), account_filtering_user(conn, user_row))

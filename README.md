@@ -2046,6 +2046,17 @@ Update or restart the PC worker and check its logs. Acknowledgement verifies
 contract compatibility and model startup. Check saved results separately when
 eligible work was queued.
 
+Hosted matching prefers openings with a description already stored. If a
+description fetch fails, migration `084_job_description_cooldowns.sql` lets the
+worker defer that posting across all accounts for 30 minutes and continue with
+other eligible openings. Deferred postings stay active and become eligible
+again when the cooldown expires. The queue keeps their matching tasks open.
+Confirmed closures use the existing retirement flow across company sources,
+which keeps posting and score history. An official detail HTTP 410 can retire
+a posting on a verified company source or linked ATS board. Some sources also
+provide stronger source-specific evidence, such as an identity-checked Google
+Careers page that says “Job not found.” Ambiguous responses use the cooldown.
+
 ### Durable catalog verification
 
 Migration `070_catalog_ingestion.sql` preserves existing company identities and
