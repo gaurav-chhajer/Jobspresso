@@ -661,17 +661,15 @@ class WebFlowTests(unittest.TestCase):
             with self.subTest(route=route):
                 page = self.client.get(route)
                 self.assertEqual(page.status_code, 200)
-                if route == '/':
-                    self.assertIn(b'class="card welcome"', page.data)
-                    self.assertIn(b'Get started', page.data)
-                    self.assertIn(b'Add your resume to see your scores', page.data)
-                elif route == '/analytics':
-                    self.assertIn(b'id="setup-checklist"', page.data)
-                    self.assertIn(b'Finish setting up your matches', page.data)
+                self.assertEqual(page.data.count(b'id="setup-checklist"'), 1)
+                self.assertIn(b'Add your resume to see match scores', page.data)
+                self.assertIn(b'href="/settings#profile">Review email</a>', page.data)
+                if route == '/resume':
+                    self.assertIn(b'href="#resume-editor">Upload resume</a>', page.data)
                 else:
-                    self.assertIn(b'class="hero-banner"', page.data)
-                    self.assertIn(b'Set up your job matches', page.data)
-                    self.assertIn(b'href="/resume#resume-editor">Upload resume', page.data)
+                    self.assertIn(b'href="/resume#resume-editor">Upload resume</a>', page.data)
+                if route in ('/', '/jobs', '/resume', '/settings'):
+                    self.assertNotIn(b'Set up your job matches', page.data)
 
     def test_company_tiles_escape_untrusted_titles_and_company_names(self):
         self.seed_user()
@@ -874,14 +872,13 @@ class WebFlowTests(unittest.TestCase):
                 page = self.client.get(route)
                 self.assertEqual(page.status_code, 200)
                 self.assertIn(b'id="setup-checklist"', page.data)
-                if route == '/':
-                    self.assertIn(b'href="/resume#resume-editor">Add your resume to see your scores</a>', page.data)
+                if route == '/resume':
+                    self.assertIn(b'href="#resume-editor">Upload resume</a>', page.data)
                 else:
                     self.assertIn(b'href="/resume#resume-editor">Upload resume</a>', page.data)
                 self.assertIn(b'href="/settings#companies">Select companies</a>', page.data)
                 self.assertIn(b'href="/settings#profile">Review email</a>', page.data)
-                self.assertIn(b'Verified email saved', page.data)
-                self.assertIn(b'You can keep browsing', page.data)
+                self.assertNotIn(b'Step 3 of 3', page.data)
                 self.assertNotIn(b'>Update resume</a>', page.data)
         self.assertEqual(before, self.database.read_bytes())
         page = self.client.get('/settings')
@@ -889,7 +886,7 @@ class WebFlowTests(unittest.TestCase):
         self.assertRegex(page.data, rb'name="email"[^>]*readonly')
         self.assertEqual(self.post('/resume', dict(resume_text='Python projects', consent='on')).status_code, 302)
         page = self.client.get('/')
-        self.assertIn(b'Resume added', page.data)
+        self.assertIn(b'Choose companies to match with', page.data)
         self.assertIn(b'id="setup-checklist"', page.data)
         self.assertIn(b'>Select companies</a>', page.data)
         self.post('/settings', self.settings_data(companies=['1']))

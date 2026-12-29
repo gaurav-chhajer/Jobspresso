@@ -1,9 +1,8 @@
-{% extends 'base.html' %}{% from 'macros.html' import csrf,badge,filter_form,pagination,page_banner,company_heading,job_tile,score_ring,fit_label,co_logo,short_date with context %}
+{% extends 'base.html' %}{% from 'macros.html' import csrf,badge,filter_form,pagination,company_heading,job_tile,score_ring,fit_label,co_logo,short_date with context %}
 {% block extra_head %}{% set view = 'company' if (request is defined and request.args.get('view') == 'company') else 'jobs' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/jobs-tiles.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/jobs-list.css') }}">{% if view == 'company' %}<script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/job-selection.js') }}"></script>{% else %}<script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/jobs-list.js') }}"></script>{% endif %}{% endblock %}
 {% block title %}Jobs &middot; Jobspresso{% endblock %}{% block content %}{% if reach_credits is defined %}{% import '_reach_credits.html' as rc %}<link rel="stylesheet" href="{{ url_for('static', filename='css/reach-credits.css') }}">{% endif %}{% set view = 'company' if (request is defined and request.args.get('view') == 'company') else 'jobs' %}
 <div class="top2 jobs-heading"><div><h1>Jobs</h1><p class="sub">Compare your resume with each posting. Review the evidence and requirements before deciding what to pursue.</p></div><div class="actions"><a class="btn" href="{{ url_for('settings_page') }}#companies">Choose companies</a></div></div>
 {% if user %}
-{% if setup_pending %}{{ page_banner('Job matches','Find the roles that fit you','Filter your saved matches by company, location, job type, and score. Review the evidence before applying.',url_for('jobs') ~ '#match-list','Review matches',url_for('resume'),'Improve my resume','matches') }}{% endif %}
 {% if reach_credits is defined %}{{ rc.meter(reach_credits.reveals, reach_credits.searches) }}{% endif %}
 <form class="jobs-filters" method="get" action="{{ url_for('jobs') }}" role="search" aria-label="Filter job matches">
 <div class="jobs-filter-fields">

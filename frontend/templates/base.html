@@ -19,6 +19,13 @@
 <script defer nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='js/workspace.js') }}"></script>
 {% block extra_head %}{% endblock %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/jp-polish.css') }}">
+<style>
+.app .setup-next{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1.5rem;padding:1.1rem 1.25rem}
+.setup-next h2,.setup-next p{margin:0}
+.setup-next .sub{margin-top:.3rem}
+.setup-next-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+.app .setup-next .btn.ghost{color:var(--jp-ink)}
+</style>
 </head>
 <body class="{% block body_class %}{% endblock %}" data-page="{{ active or '' }}">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -45,7 +52,22 @@
 <main class="main wrap jp-shell" id="main" tabindex="-1">
 {% for notice in get_flashed_messages() %}<p class="notice" role="status">{{ notice }}</p>{% endfor %}
 {% if message and active != 'feedback.submit' %}<p class="notice" role="status">{{ message }}</p>{% endif %}
-{% if setup_pending and active != 'dashboard' %}<section class="card jp-setup" aria-labelledby="setup-title" id="setup-checklist"><h2 id="setup-title">Finish setting up your matches</h2><p class="sub">{{ 'Step 3 of 3 · Add your resume' if not has_resume else 'Choose companies to start matching' }}. You can keep browsing while you complete setup.</p>{% if not has_resume %}{% if not settings.subscriptions_configured %}<p>Any available company is included. <a href="{{ url_for('settings_page') }}#companies">Narrow your search</a> (optional)</p>{% endif %}{% endif %}<ol><li>{% if has_resume %}<strong>Resume added</strong>{% else %}<a href="{{ url_for('resume') }}#resume-editor">Upload resume</a>{% endif %}</li><li><a href="{{ url_for('settings_page') }}#profile">Review email</a> {% if has_email %}<span class="tag ok">Verified email saved</span>{% endif %}</li><li>{% if has_companies %}<strong>{{ 'Companies selected' if settings.subscriptions_configured else 'Any available company' }}</strong>{% else %}<a href="{{ url_for('settings_page') }}#companies">Select companies</a>{% endif %}</li></ol></section>{% endif %}
+{% if setup_pending %}
+<section class="card jp-setup setup-next" aria-labelledby="setup-title" id="setup-checklist">
+  <div>
+    <h2 id="setup-title">{{ 'Add your resume to see match scores' if not has_resume else 'Choose companies to match with' }}</h2>
+    <p class="sub">{{ 'Upload a file or paste your resume text.' if not has_resume else 'Choose specific employers or include all available companies.' }}</p>
+    {% if has_companies and not has_resume %}
+    <p class="sub">{{ 'Companies selected' if settings.subscriptions_configured else 'All available companies are included' }}. <a href="{{ url_for('settings_page') }}#companies">Edit companies</a></p>
+    {% endif %}
+  </div>
+  <div class="setup-next-actions">
+    {% if not has_resume and active != 'resume' %}<a class="btn p" href="{{ url_for('resume') }}#resume-editor">Upload resume</a>{% endif %}
+    {% if not has_companies %}<a class="btn {{ 'ghost' if not has_resume else 'p' }}" href="{{ url_for('settings_page') }}#companies">Select companies</a>{% endif %}
+    <a class="btn ghost" href="{{ url_for('settings_page') }}#profile">Review email</a>
+  </div>
+</section>
+{% endif %}
 {% if matching_status and not setup_pending %}<p class="notice" role="status">{% if not user.resume_text|trim %}<strong>Matching pending.</strong> Add a resume to start matching.{% elif matching_status.status == 'pending' %}<strong>Matching pending.</strong> Your current openings will be checked automatically. Refresh this page to see updated results.{% elif matching_status.status == 'running' %}<strong>Matching in progress.</strong> Refresh this page to see updated results.{% elif matching_status.status == 'failed' %}<strong>Matching needs another attempt.</strong> Some openings could not be checked. Saved matches remain available; matching will retry automatically.{% else %}<strong>Matching complete.</strong> All currently eligible openings have been checked. Email delivery follows your saved schedule.{% endif %}</p>{% endif %}
 {% if not user and active not in ('dashboard', 'settings_page', 'feedback.submit', 'feedback.review') %}<p><a class="btn p" href="{{ url_for('accounts.register') }}">Create your account</a></p>{% endif %}
 {% block content %}{% endblock %}
