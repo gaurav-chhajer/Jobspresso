@@ -229,7 +229,8 @@ class QueueDiagnosticTests(unittest.TestCase):
         user = self.conn.execute('SELECT * FROM users WHERE id=1').fetchone()
         role_titles.save(self.conn, user, dict(status='insufficient_evidence', reason='Synthetic fixture', families=[]))
         self.conn.commit()
-        self.assertEqual(self.inspect()['reason'], 'resume_profile_has_insufficient_evidence')
+        self.assertEqual(self.inspect()['reason'], 'ready_for_scoring')
+        self.assertTrue(self.call('work')['items'])
 
     def test_temporary_fetched_job_is_queued_scored_and_then_correctly_absent(self):
         self.conn.execute('UPDATE scores SET is_stale=0')
