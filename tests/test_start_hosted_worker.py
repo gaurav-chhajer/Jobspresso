@@ -310,7 +310,8 @@ class QueuedWorkerTests(unittest.TestCase):
         clients = [MagicMock(), MagicMock()]
         from backend.deterministic_scoring import worker_contract
         for client in clients:
-            client.call.return_value = worker_contract()
+            client.call.side_effect = lambda route, data=None: (
+                worker_contract() if route == 'scoring-contract' else {'saved': True})
         scorer = MagicMock()
         scorer_thread = []
 
@@ -343,6 +344,7 @@ class QueuedWorkerTests(unittest.TestCase):
                 patch.object(runner, 'score_pending') as groq, \
                 patch.object(runner, 'send_emails') as email:
             self.assertEqual(watch_hosted_jobs.run_queued('deterministic'), 0)
+        clients[1].call.assert_any_call('scoring-ack', worker_contract())
         scoring.assert_called_once()
         groq.assert_not_called()
         email.assert_not_called()
