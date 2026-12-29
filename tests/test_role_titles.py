@@ -19,6 +19,19 @@ def profile():
 
 
 class TitleTests(unittest.TestCase):
+    def test_gemini_suggestions_validate_profile_and_send_redacted_text(self):
+        expected = profile()
+        response = MagicMock()
+        envelope = {"candidates": [{"finishReason": "STOP", "content": {
+            "parts": [{"text": json.dumps(expected)}]}}]}
+        with patch("backend.gemini_resume.configuration", return_value=("test-key", "test-model")), \
+                patch("backend.gemini_resume.bounded_json", return_value=envelope), \
+                patch.object(role_titles.requests, "post", return_value=response) as post:
+            result = role_titles.generate_gemini({"resume_text": "Python\nprivate@example.org"})
+            self.assertEqual(result, expected)
+            self.assertNotIn("private@example.org", str(post.call_args.kwargs["json"]))
+            response.__exit__.assert_called_once()
+
     def test_repeated_titles_reuse_matches_without_changing_order_or_profile(self):
         jobs = [dict(id=4, title='Python Developer'), dict(id=2, title='Software Engineer'),
                 dict(id=3, title='Python Developer'), dict(id=1, title='Software Engineer II')]
@@ -75,10 +88,11 @@ class TitleTests(unittest.TestCase):
             with self.subTest(value_type=type(value).__name__), self.assertRaises(ValueError):
                 role_titles.validate(value, 'Python project\n\nTesting project')
 
-    def test_insufficient_evidence_does_not_pad_or_allow_jobs(self):
+    def test_insufficient_evidence_preserves_candidates_without_inventing_categories(self):
         value = dict(status='insufficient_evidence', reason='Not enough demonstrated activities', families=[])
         self.assertEqual(role_titles.validate(value, 'Brief resume'), value)
-        self.assertEqual(role_titles.select([dict(id=1, title='Software Engineer')], value), [])
+        candidates = [dict(id=1, title='Software Engineer')]
+        self.assertEqual(role_titles.select(candidates, value), candidates)
         with self.assertRaises(ValueError):
             role_titles.validate(dict(value, families=profile()['families']), 'Brief resume')
 
@@ -450,11 +464,11 @@ class ProfileEndpointTests(unittest.TestCase):
         self.conn.commit()
         self.assertEqual(self.call('role-titles', data).status_code, 409)
 
-    def test_insufficient_evidence_is_saved_explicitly_without_fallback(self):
+    def test_insufficient_evidence_allows_stored_openings_to_be_scored(self):
         required = self.require_profile()
         value = dict(status='insufficient_evidence', reason='Too little evidence', families=[])
         self.assertEqual(self.call('role-titles', self.save_data(required, value)).json, dict(saved=True))
-        self.assertEqual(self.call('work').json, dict(next=1, items=[]))
+        self.assertTrue(self.call('work').json['items'])
 
     def test_profile_configuration_and_preferences_are_rechecked(self):
         required = self.require_profile()
@@ -531,6 +545,16 @@ class ProfileEndpointTests(unittest.TestCase):
 
 
 class ProfileWorkerTests(unittest.TestCase):
+    def test_unavailable_suggestion_providers_allow_matching(self):
+        with patch.dict(runner.os.environ, {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "test-model"}), \
+                patch.object(role_titles, "generate_gemini", side_effect=requests.Timeout), \
+                patch.object(runner, "GroqKeyPool") as pool:
+            pool.return_value.suggest_titles.side_effect = requests.Timeout
+            scorer = runner.DeterministicScoringPool(MagicMock(), 0, scorer=object())
+            result = scorer.suggest_titles({"resume_text": "Python"})
+        self.assertEqual(result["status"], "insufficient_evidence")
+        self.assertEqual(result["families"], [])
+
     def required(self):
         return dict(next=1, items=[], role_profile_required=dict(user=dict(id=1, resume_text='Python project'),
                     fingerprint='0' * 64, version=role_titles.VERSION, model=pipeline.GROQ_MODEL))

@@ -157,6 +157,38 @@ def generate(user, *, api_key=None, response_observer=None):
     return validate(value, resume)
 
 
+def generate_gemini(user):
+    """Generate a role profile using redacted, numbered resume lines."""
+    from backend import gemini_resume
+
+    resume = user["resume_text"]
+    if not isinstance(resume, str) or not resume.strip() or len(resume) > 100000:
+        raise ValueError("Save a usable resume before suggesting titles")
+    key, model = gemini_resume.configuration()
+    redacted = redact_resume(resume, user.get("name"))
+    data = json.dumps([dict(resume_line_id=index, text=line)
+                       for index, line in enumerate(redacted.splitlines(), 1) if line.strip()],
+                      ensure_ascii=False)
+    with requests.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+        headers={"x-goog-api-key": key},
+        json={"systemInstruction": {"parts": [{"text": PROMPT}]},
+              "contents": [{"parts": [{"text": data}]}],
+              "generationConfig": {"responseMimeType": "application/json",
+                                   "maxOutputTokens": pipeline.SCORING_OUTPUT_TOKENS}},
+        timeout=(5, 15), stream=True, allow_redirects=False,
+    ) as response:
+        payload = gemini_resume.bounded_json(response)
+    try:
+        candidate, = payload["candidates"]
+        if candidate["finishReason"] != "STOP":
+            raise ValueError("Gemini role suggestion was incomplete")
+        value = json.loads("".join(part["text"] for part in candidate["content"]["parts"]))
+    except (KeyError, TypeError) as error:
+        raise ValueError("Invalid Gemini role suggestion response") from error
+    return validate(value, resume)
+
+
 def validate_custom(value):
     """User-selected families are bounded but need not be AI-supported suggestions."""
     if not isinstance(value,list) or not 1<=len(value)<=MAX_FAMILIES:
@@ -397,7 +429,7 @@ def match_index(title, profile):
 
 def select(candidates, profile):
     if profile["status"] != "ready":
-        return []
+        return list(candidates)
     indexed, max_words = _alias_index(profile['families'])
     # Employer feeds repeat titles across locations. Reuse the match within this
     # scan without retaining a user's profile or job rows between requests.

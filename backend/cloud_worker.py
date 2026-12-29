@@ -716,7 +716,8 @@ def register_routes(application, connection, database):
             if job["company_id"] not in matching_tasks.companies_for_user(conn, user_id):
                 return {"error": "Subscription changed; result discarded"}, 409
             profile = role_titles.current(conn, user)
-            if profile is None or role_titles.match_index(job["title"], profile) is None:
+            if profile is None or (profile["status"] == "ready" and
+                                   role_titles.match_index(job["title"], profile) is None):
                 return {"error": "Job title requires review; result discarded"}, 409
             filtering_user = role_titles.filtering_user(user, profile)
             if not pipeline.filter_jobs_for_user([job], pipeline.account_filtering_user(conn, filtering_user)):
@@ -832,7 +833,8 @@ def register_routes(application, connection, database):
             filtering_user = user
             if title_gate:
                 profile = role_titles.current(conn, user)
-                if profile is None or role_titles.match_index(title, profile) is None:
+                if profile is None or (profile["status"] == "ready" and
+                                       role_titles.match_index(title, profile) is None):
                     return {'eligible': False, 'job': prepared, 'fingerprint': fingerprint(work_identity(user, prepared))}
                 filtering_user = role_titles.filtering_user(user, profile)
             eligible = pipeline.eligible_unscored_job(conn, filtering_user, job_id)

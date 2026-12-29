@@ -474,7 +474,7 @@ def matching_work_batch(conn, user, profile, limit):
     user_params = (user['id'],) * 3
     filtering_user = account_filtering_user(conn, role_titles.filtering_user(user, profile))
     titles = conn.execute("SELECT j.id,j.title " + _UNSCORED_JOBS + " ORDER BY j.id", user_params)
-    ranked = role_titles.select(titles, profile) if profile is not None else titles
+    ranked = role_titles.select(titles, profile) if profile and profile["status"] == "ready" else titles
     ranked = iter(ranked)
     found = []
     while ids := [row['id'] for row in islice(ranked, 64)]:

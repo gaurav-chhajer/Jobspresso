@@ -189,7 +189,7 @@ class GroqKeyPool:
 
 
 class DeterministicScoringPool:
-    """Parallel local fit scoring, with Groq reserved for missing title profiles."""
+    """Parallel local fit scoring with model-assisted title profiles."""
     requires_groq = False
 
     def __init__(self, client, deadline, scorer=None):
@@ -230,9 +230,20 @@ class DeterministicScoringPool:
         return pipeline.score_job_deterministic(user, job, company_name, scorer)
 
     def suggest_titles(self, user):
-        if self.title_pool is None:
-            self.title_pool = GroqKeyPool(self.client, self.deadline)
-        return self.title_pool.suggest_titles(user)
+        if os.environ.get("GEMINI_API_KEY", "").strip() and os.environ.get("GEMINI_MODEL", "").strip():
+            try:
+                return role_titles.generate_gemini(user)
+            except (requests.RequestException, ValueError) as error:
+                logger.warning("Gemini role suggestions unavailable (%s); trying Groq", type(error).__name__)
+        try:
+            if self.title_pool is None:
+                self.title_pool = GroqKeyPool(self.client, self.deadline)
+            return self.title_pool.suggest_titles(user)
+        except (requests.RequestException, ValueError, groq_limits.CooldownPending) as error:
+            logger.warning("Role suggestions unavailable (%s); continuing matching", type(error).__name__)
+            return {"status": "insufficient_evidence",
+                    "reason": "Resume suggestions are unavailable. Matching uses your saved preferences.",
+                    "families": []}
 
     def close(self, result):
         if self.executor is not None:

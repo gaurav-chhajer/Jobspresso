@@ -531,8 +531,12 @@ offline tests; no new dependency or scoring provider is introduced.
 It defaults to **deterministic fit scoring** with the pinned local embedding
 model. Full score breakdowns are saved in the hosted score table and displayed
 on the dashboard. It needs `requirements-local.txt` and the prepared model on the
-PC. If a resume has no saved role-family profile, the worker uses Groq only for
-that uncertain title-family extraction. The local scorer can also request Groq
+PC. For a resume without a saved role-family profile, the worker tries Gemini
+when configured and falls back to Groq for suggestions. It sends redacted resume
+lines. When neither provider supplies categories, the worker uses saved
+preferences and the usual eligibility filters to score stored openings. The
+fallback is saved for the current resume, so it does not retry on each batch.
+The local scorer can also request Groq
 review of unresolved clauses with up to two matching resume lines per clause.
 The reviewer tries configured key slots 1 through 7 and reuses source-validated
 terms for identical clauses in the private SQLite cache. Only locally verified
