@@ -11,7 +11,7 @@ from backend import matching_extraction as extraction
 
 SCORER_VERSION = "deterministic-v20"
 WEIGHTS_VERSION = "weights-v3-clause-rubric"
-EVIDENCE_VERSION = "requirement-evidence-v11"
+EVIDENCE_VERSION = "requirement-evidence-v12"
 WEIGHTS = {
     "must_have": 30,
     "nice_to_have": 10,
@@ -69,15 +69,12 @@ def template_explanation(result):
              f"{len(matched)} evidence-backed match(es)."]
     coverage = result.get("requirement_coverage")
     if isinstance(coverage, dict):
-        parts.append(f"Recognized {coverage['recognized']} of {coverage['total']} requirement clauses; "
-                     "unrecognized clauses need manual review.")
+        parts.append(f"Recognized {coverage['recognized']} of {coverage['total']} requirement clauses.")
     evidence_summary = result.get("requirement_summary", {})
     if evidence_summary.get("no_evidence", 0):
         parts.append(f"No resume evidence was detected for {evidence_summary['no_evidence']} mapped requirement(s).")
     if evidence_summary.get("partial", 0):
         parts.append(f"Partial resume evidence was detected for {evidence_summary['partial']} mapped requirement(s).")
-    if evidence_summary.get("manual_review", 0):
-        parts.append(f"{evidence_summary['manual_review']} mapped requirement(s) need manual review.")
     if gaps or missing_skills:
         parts.append("Review the required clauses with unmet criteria below.")
     elif not evidence_summary:

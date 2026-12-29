@@ -244,7 +244,7 @@ nav{position:relative}nav a{position:relative;z-index:1;transition:color .3s}nav
 .jp-brand { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; color: var(--jp-ink); text-decoration: none; font-size: var(--size-section); font-weight: 800; letter-spacing: -.04em; }
 .jp-brand-mark { width: 40px; height: 40px; }
 .primary-nav { position: relative; display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.primary-nav > a { position: relative; z-index: 1; padding: 12px 17px 14px; border-radius: 999px; color: var(--jp-mute); text-decoration: none; font-weight: 600; transition: color .25s, background .25s; }
+.primary-nav > a { position: relative; z-index: 1; padding: 12px clamp(6px, calc(2vw - 14px), 17px) 14px; border-radius: 999px; color: var(--jp-mute); text-decoration: none; font-weight: 600; white-space: nowrap; transition: color .25s, background .25s; }
 .primary-nav > a:hover { color: var(--jp-ink); background: var(--jp-soft); }
 .primary-nav > a[aria-current] { color: var(--jp-ink); background: transparent; }
 .primary-nav > a[aria-current]::after { content: ""; position: absolute; left: 50%; bottom: 5px; width: 18px; height: 4px; transform: translateX(-50%); border-radius: 99px; background: var(--jp-accent); }
@@ -340,9 +340,9 @@ body, .app, .site-header, .app .card, .app .job-tile, .app .col, .app :is(input,
   .site-header-inner { width: calc(100% - 28px); min-height: 68px; gap: 10px; }
   .jp-brand { font-size: var(--size-lead); }
   .jp-brand-mark { width: 34px; height: 34px; }
-  .primary-nav { position: fixed; inset: auto 0 0; z-index: 40; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 0; padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--jp-line); background: var(--jp-card); }
+  .primary-nav { position: fixed; inset: auto 0 0; z-index: 40; display: flex; flex-wrap: wrap; justify-content: center; gap: 0; margin: 0; padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--jp-line); background: var(--jp-card); }
   .app nav:not(.primary-nav) { position: static; inset: auto; display: flex; grid-template-columns: none; margin: 0; padding: 0; border: 0; background: transparent; z-index: auto; }
-  .primary-nav > a { padding: 10px 2px 13px; text-align: center; font-size: var(--size-xs); }
+  .primary-nav > a { flex: 1 0 auto; padding: 10px 4px 13px; text-align: center; font-size: var(--size-xs); }
   .primary-nav > a[aria-current]::after { bottom: 4px; }
   .hauth { margin-left: auto; }
   .hauth .btn { min-height: 38px; padding: 7px 10px; font-size: var(--size-sm); }

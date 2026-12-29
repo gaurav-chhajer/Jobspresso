@@ -532,7 +532,12 @@ It defaults to **deterministic fit scoring** with the pinned local embedding
 model. Full score breakdowns are saved in the hosted score table and displayed
 on the dashboard. It needs `requirements-local.txt` and the prepared model on the
 PC. If a resume has no saved role-family profile, the worker uses Groq only for
-that uncertain title-family extraction; the score itself stays local. Use
+that uncertain title-family extraction. The local scorer can also request Groq
+review of unresolved clauses with up to two matching resume lines per clause.
+The reviewer tries configured key slots 1 through 7 and reuses source-validated
+terms for identical clauses in the private SQLite cache. Only locally verified
+catalog skills can affect scores. Job cards show supported, partial and missing
+evidence while unresolved review labels stay internal. Use
 `--provider groq` for the prior scoring path or `--provider similarity` for the
 separate relevance-only ranking mode. `--fetch-only` fetches without scoring or
 email. This change does not deploy or restart the hosted site.
@@ -2043,9 +2048,10 @@ proof of successful fetching or scoring.
 
 ## Reach Out packs
 
-For a beta without Reach Out, set `REACH_OUT_ENABLED=0` in the hosted app's
-environment before starting it. This closes the Jobs outreach routes and hides
-pack purchase links, blocks new checkout requests, and waitlist controls. Existing subscription management and
+Hosted deployments disable Reach Out even when the environment enables it.
+Local installations can set `REACH_OUT_ENABLED=0` for the same behavior.
+This closes Jobs outreach routes, blocks new checkouts and hides purchase
+links and waitlist controls. Existing subscription management and
 signed payment webhooks remain available. Pause any previously shared reusable
 payment pages in Razorpay if they should stop accepting payments.
 

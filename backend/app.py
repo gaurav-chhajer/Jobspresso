@@ -35,7 +35,7 @@ def create_app(database_path=None, upload_dir=None):
     application.config.update(SECRET_KEY=signing_key, SESSION_COOKIE_SECURE=hosted,
                               MAX_CONTENT_LENGTH=resumes.MAX_UPLOAD_BYTES + 65536,
                               SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                              REACH_OUT_ENABLED=os.environ.get("REACH_OUT_ENABLED", "1") == "1")
+                              REACH_OUT_ENABLED=not hosted and os.environ.get("REACH_OUT_ENABLED", "1") == "1")
     database = Path(database_path) if database_path is not None else ROOT / "data/jobs.db"
     uploads = Path(upload_dir) if upload_dir is not None else ROOT / "data/uploads"
     asset_versions = {
@@ -184,7 +184,6 @@ def create_app(database_path=None, upload_dir=None):
             return jsonify(error="The job does not confirm India work eligibility."), 400
         resume_hash = deterministic_store.content_hash(resume_text)
         jd_hash = deterministic_store.content_hash(jd_text)
-        parsed_jd_hash = deterministic_store.parsed_jd_hash(jd_text, deterministic_scoring.extraction.PARSER_VERSION)
         score_jd_hash = deterministic_store.content_hash(title + "\n" + jd_text)
         as_of = date.today()
         version = deterministic_scoring.cache_version(
@@ -194,13 +193,7 @@ def create_app(database_path=None, upload_dir=None):
             deterministic_store.initialize(cache_conn)
             cached = deterministic_store.get_score(cache_conn, resume_hash, score_jd_hash, version)
             if cached is None:
-                requirements = deterministic_store.get_jd_requirements(cache_conn, parsed_jd_hash)
-                if requirements is None:
-                    requirements = deterministic_scoring.extraction.extract_jd_requirements(jd_text)
-                    deterministic_store.put_jd_requirements(cache_conn, parsed_jd_hash, requirements)
                 from backend import groq_requirement_assessor
-                requirement_assessments = groq_requirement_assessor.assess(
-                    requirements, primary_key=GROQ_API_KEY)
                 try:
                     scorer = local_embeddings.LocalScorer(cache_path=local_embeddings.CACHE_PATH)
                 except (RuntimeError, ImportError) as error:
@@ -215,9 +208,9 @@ def create_app(database_path=None, upload_dir=None):
                         resume_mentions, jd_mentions, scorer)
                 finally:
                     scorer.close()
-                cached = deterministic_scoring.score(
-                    resume_text, jd_text, semantic, job_title=title, as_of_date=as_of,
-                    fuzzy_skill_pairs=fuzzy_pairs, requirement_assessments=requirement_assessments)
+                cached = groq_requirement_assessor.score_with_review(
+                    cache_conn, resume_text, jd_text, semantic, job_title=title, as_of_date=as_of,
+                    fuzzy_skill_pairs=fuzzy_pairs, primary_key=GROQ_API_KEY)
                 cached["explanation"] = deterministic_scoring.template_explanation(cached)
                 deterministic_store.note_unmatched(
                     cache_conn, deterministic_scoring.extraction.unknown_skill_candidates(jd_text))

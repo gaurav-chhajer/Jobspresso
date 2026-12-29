@@ -24,6 +24,8 @@ def initialize(conn):
             resume_hash TEXT NOT NULL, jd_hash TEXT NOT NULL, version TEXT NOT NULL,
             result_json TEXT NOT NULL, created_at TEXT NOT NULL,
             PRIMARY KEY(resume_hash,jd_hash,version))""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS reviewed_requirements (
+            clause_hash TEXT PRIMARY KEY, terms TEXT NOT NULL)""")
         conn.execute("""CREATE TABLE IF NOT EXISTS parsed_jds (
             jd_hash TEXT PRIMARY KEY, requirements_json TEXT NOT NULL, created_at TEXT NOT NULL)""")
         conn.execute("""CREATE TABLE IF NOT EXISTS deterministic_explanations (

@@ -10,16 +10,18 @@ class RequirementCoverageSummaryTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.seed_user()
-        value=dict(available=True,total=4,supported=['Python'],partial=['Distributed systems'],
-                   no_evidence=['Four years experience'],manual_review=['<script>untrusted</script>'])
+        value=dict(available=True,total=4,supported=['Python'],partial=['Distributed systems <script>untrusted</script>'],
+                   no_evidence=['Four years experience'],manual_review=['Unresolved clause'])
         with patch('backend.store.requirement_coverage',return_value=value):
             response=fixture.client.get('/jobs?view=company')
         self.addCleanup(response.close)
         self.assertEqual(response.status_code,200)
         for text in (b'1 of 4 assessed requirements supported',b'Partially supported (1)',
-                     b'No supporting resume evidence (1)',b'Needs manual review (1)',
+                     b'No supporting resume evidence (1)',
                      b'Four years experience',b'&lt;script&gt;untrusted&lt;/script&gt;'):
             self.assertIn(text,response.data)
+        self.assertNotIn(b'manual review', response.data.lower())
+        self.assertNotIn(b'Unresolved clause', response.data)
         self.assertNotIn(b'No gaps recorded',response.data)
         self.assertNotIn(b'<script>untrusted</script>',response.data)
 

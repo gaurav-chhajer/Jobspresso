@@ -849,8 +849,6 @@ def score_job_deterministic(user_row, job_row, company_name, scorer):
     description = extract_job_description(job)
     resume_text = user_row["resume_text"]
     resume_hash = deterministic_store.content_hash(resume_text)
-    parsed_jd_hash = deterministic_store.parsed_jd_hash(
-        description, deterministic_scoring.extraction.PARSER_VERSION)
     score_jd_hash = deterministic_store.content_hash(job["title"] + "\n" + description)
     as_of = date.today()
     version = deterministic_scoring.cache_version(
@@ -863,20 +861,15 @@ def score_job_deterministic(user_row, job_row, company_name, scorer):
             cached.get("weights_version") == deterministic_scoring.WEIGHTS_VERSION):
         cached["weights"] = dict(deterministic_scoring.WEIGHTS)
     if cached is None:
-        requirements = deterministic_store.get_jd_requirements(conn, parsed_jd_hash)
-        if requirements is None:
-            requirements = deterministic_scoring.extraction.extract_jd_requirements(description)
-            deterministic_store.put_jd_requirements(conn, parsed_jd_hash, requirements)
         from backend import groq_requirement_assessor
-        requirement_assessments = groq_requirement_assessor.assess(requirements, primary_key=GROQ_API_KEY)
         resume_mentions = deterministic_scoring.extraction.extract_skill_mentions(resume_text)
         jd_mentions = deterministic_scoring.extraction.extract_skill_mentions(description)
         fuzzy_pairs = semantic_similarity.fuzzy_skill_matches(resume_mentions, jd_mentions, scorer)
         fuzzy_pairs = deterministic_scoring.pending_fuzzy_matches(resume_text, description, fuzzy_pairs)
         # The current rubric uses duty evidence instead of section similarity.
-        cached = deterministic_scoring.score(resume_text, description, 0.0, job_title=job["title"],
-                                             as_of_date=as_of, fuzzy_skill_pairs=fuzzy_pairs,
-                                             requirement_assessments=requirement_assessments)
+        cached = groq_requirement_assessor.score_with_review(
+            conn, resume_text, description, 0.0, job_title=job["title"],
+            as_of_date=as_of, fuzzy_skill_pairs=fuzzy_pairs, primary_key=GROQ_API_KEY)
         cached["explanation"] = _deterministic_explanation(cached)
         deterministic_store.note_unmatched(
             conn, deterministic_scoring.extraction.unknown_skill_candidates(description))
