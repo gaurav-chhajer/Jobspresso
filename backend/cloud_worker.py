@@ -172,6 +172,22 @@ def register_routes(application, connection, database):
         from backend.deterministic_scoring import worker_contract
         return worker_contract()
 
+    @routes.route("/scoring-ack", methods=["GET", "POST"])
+    def scoring_ack():
+        conn = connection()
+        if request.method == "GET":
+            row = conn.execute("""SELECT updated_at FROM worker_health
+                WHERE worker='score_contract' AND company_id=0""").fetchone()
+            return {"acknowledged_at": row[0] if row else None}
+        if body() != scoring_contract():
+            return {"saved": False}
+        stamp = datetime.now(timezone.utc).isoformat()
+        with conn:
+            conn.execute("""INSERT INTO worker_health (worker, company_id, state, updated_at)
+                VALUES ('score_contract', 0, 'success', ?)
+                ON CONFLICT(worker, company_id) DO UPDATE SET updated_at=excluded.updated_at""", (stamp,))
+        return {"saved": True}
+
     @routes.get("/score-coverage")
     def score_coverage():
         """Count eligible scores without returning resumes or job descriptions."""

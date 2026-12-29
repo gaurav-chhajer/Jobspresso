@@ -2024,6 +2024,28 @@ failed scoring health and preserves independent fetching; the existing reconnect
 interval checks for a corrected deployment. Deploy the matching server release
 before restarting a changed worker. Result validation remains strict.
 
+For a release that changes matching or role suggestions, verify both the
+PythonAnywhere app and the Windows matching worker before reporting completion:
+
+1. Confirm PythonAnywhere activated the intended Git commit.
+2. From the checkout that the scheduled task will launch, load the existing
+   private worker configuration and run `verify_scoring_contract` with
+   `HostedClient` from `scripts.run_cloud_worker`. Close the client after the
+   check. This reads the live contract without claiming work or sending mail.
+3. Confirm the scheduled task points to that checkout and restart it when its
+   code changes. Keep the prepared local model and existing worker lock.
+4. Check fresh scoring logs after the restart. Confirm that the worker starts a
+   scoring batch without a contract mismatch. If eligible work is queued,
+   verify that suggestions or scores are saved. If the queue is empty, record
+   that only worker startup and compatibility were verified.
+
+The GitHub deployment workflow confirms web activation, then waits up to three
+minutes for a fresh acknowledgement from the scheduled Windows worker. If it
+times out, the web release may already be active, but the rollout is incomplete.
+Update or restart the PC worker and check its logs. Acknowledgement verifies
+contract compatibility and model startup. Check saved results separately when
+eligible work was queued.
+
 ### Durable catalog verification
 
 Migration `070_catalog_ingestion.sql` preserves existing company identities and

@@ -49,6 +49,42 @@ jobs:
           PYTHONANYWHERE_CONSOLE_ID: ${{ vars.PYTHONANYWHERE_CONSOLE_ID }}
           DEPLOY_SHA: ${{ github.sha }}
         run: python -B -m scripts.deploy_pythonanywhere_api --sha "$DEPLOY_SHA" --cancel-drive-deployment
+      - name: Verify the live PC scoring worker
+        env:
+          WORKER_KEY: ${{ secrets.STUDENTCONNECT_WORKER_KEY }}
+        run: |
+          python -B - <<'PY'
+          from datetime import datetime, timezone
+          import os
+          import time
+          import requests
+
+          key = os.environ.get('WORKER_KEY')
+          if not key:
+              raise SystemExit('Web activated. Configure the existing worker credential for rollout verification.')
+          activated = datetime.now(timezone.utc)
+          deadline = time.monotonic() + 180
+          with requests.Session() as session:
+              while time.monotonic() < deadline:
+                  try:
+                      response = session.get(
+                          'https://gauravchhajer.pythonanywhere.com/internal/worker/scoring-ack',
+                          headers={'Authorization': 'Bearer ' + key},
+                          timeout=(5, 10), allow_redirects=False,
+                      )
+                  except requests.RequestException as error:
+                      print(f'Worker acknowledgement check failed ({type(error).__name__})')
+                  else:
+                      if response.status_code != 200:
+                          raise SystemExit(f'Web activated. Worker verification returned HTTP {response.status_code}.')
+                      stamp = response.json()['acknowledged_at']
+                      if stamp and datetime.fromisoformat(stamp) >= activated:
+                          print('The live worker acknowledged the scoring contract.')
+                          break
+                  time.sleep(10)
+              else:
+                  raise SystemExit('Web activated, but no fresh PC worker acknowledgement arrived. Check the scheduled worker before marking rollout complete.')
+          PY
       - name: Record verified deployment
         run: |
           echo "Deployed tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

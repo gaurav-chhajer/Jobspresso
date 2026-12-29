@@ -55,6 +55,16 @@ class CloudEndpointTests(unittest.TestCase):
         self.assertEqual(response.json, deterministic_scoring.worker_contract())
         self.assertEqual(self.client.get('/internal/worker/scoring-contract').status_code, 401)
 
+    def test_scoring_ack_requires_authentication_and_current_contract(self):
+        self.assertEqual(self.client.get('/internal/worker/scoring-ack').status_code, 401)
+        self.assertEqual(self.call('scoring-ack').json, {'acknowledged_at': None})
+        self.assertEqual(self.call('scoring-ack', {'scorer': 'old'}).json, {'saved': False})
+        self.assertEqual(self.call('scoring-ack').json, {'acknowledged_at': None})
+        self.assertEqual(self.call('scoring-ack', deterministic_scoring.worker_contract()).json,
+                         {'saved': True})
+        stamp = datetime.fromisoformat(self.call('scoring-ack').json['acknowledged_at'])
+        self.assertEqual(stamp.tzinfo, timezone.utc)
+
     def test_worker_contract_requires_every_component_before_scoring(self):
         expected = deterministic_scoring.worker_contract()
         client = MagicMock()

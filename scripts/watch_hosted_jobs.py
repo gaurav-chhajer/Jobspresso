@@ -146,6 +146,10 @@ def _score_loop(client, stop, ready, email_state=None, quota=None, scorer=None):
     quota = quota if quota is not None else QuotaState()
     while not stop.is_set():
         ready.clear()
+        if scorer is not None:
+            from backend.deterministic_scoring import worker_contract
+            if client.call("scoring-ack", worker_contract()).get("saved") is not True:
+                raise worker.ScoringContractMismatch("Worker and hosted scoring contracts differ")
         worker.report_health(client, "score", "running")
         logger.info("Queue scoring batch started; fetching runs independently.")
         try:
