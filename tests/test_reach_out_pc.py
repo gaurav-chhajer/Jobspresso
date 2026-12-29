@@ -28,6 +28,9 @@ class ReachOutPCTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {'STUDENTCONNECT_WORKER_KEY': KEY, 'PROSPEO_API_KEY': 'fixture'}))
         with patch('backend.hosting.application_settings', return_value=('https://localhost', True, KEY)):
             test_web_flows.WebFlowTests.setUp(self)
+        self.assertFalse(self.app.config['REACH_OUT_ENABLED'])
+        # Exercise the opt-in worker flow independently of the hosted beta gate.
+        self.app.config['REACH_OUT_ENABLED'] = True
         test_web_flows.WebFlowTests.seed_user(self)
         self.enterContext(patch('backend.reach_out_pc.utc_now', return_value=NOW))
         self.worker = self.app.test_client(use_cookies=False)
