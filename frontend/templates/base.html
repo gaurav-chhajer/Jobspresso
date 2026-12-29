@@ -33,6 +33,7 @@
 <a href="{{ url_for('resume') }}" {% if active == 'resume' %}aria-current="page"{% endif %}>Resume</a>
 <a href="{{ url_for('applications') }}" {% if active in ('applications','analytics') %}aria-current="page"{% endif %}>Tracker</a>
 <a href="{{ url_for('settings_page') }}" {% if active == 'settings_page' %}aria-current="page"{% endif %}>Settings</a>
+{% if user %}<a href="{{ url_for('support') }}" {% if active == 'support' %}aria-current="page"{% endif %}>Support</a>{% endif %}
 {% if is_account_admin %}<a href="{{ url_for('admin.page') }}" {% if active and (active.startswith('admin.') or active in ('admin_users_page','workflow_monitor_page','accounts.invitations','feedback.review')) %}aria-current="page"{% endif %}>Admin</a>{% endif %}
 </nav>
 <div class="hauth">

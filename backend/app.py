@@ -934,6 +934,8 @@ def create_app(database_path=None, upload_dir=None):
 
     admin.register_routes(application, connection, context, lambda: utc_now(), database, uploads)
     reach_out_billing.register_routes(application, connection, context, lambda: utc_now())
+    from . import tips
+    tips.register_routes(application, connection, context, lambda: utc_now(), live=hosted)
     reach_out_packs.register_routes(application, connection, lambda: utc_now(), use_pc=hosted)
     google_accounts.register_routes(application, connection, lambda: utc_now())
     cloud_worker.register_routes(application, connection, database)

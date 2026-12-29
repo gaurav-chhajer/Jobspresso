@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+{% block title %}Support Jobspresso{% endblock %}
+{% block extra_head %}
+<style>
+.tip-panel{max-width:38rem;margin:clamp(1rem,5vw,4rem) auto;padding:clamp(1rem,5vw,3rem)}
+.tip-panel h1{font: bold clamp(2rem,5vw,3rem)/1.1 var(--font-heading);margin:.6em 0}
+.tip-panel p{line-height:1.6}
+.tip-panel form{display:grid;gap:1rem;margin:1.5rem 0}
+.tip-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:.5rem}
+.tip-panel input{width:100%;padding:.9rem;border:1px solid currentColor;border-radius:.7rem;color:inherit;background:transparent;font:inherit}
+.tip-panel .btn{min-height:44px;justify-content:center}
+.tip-row{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;border-top:1px solid;padding:1rem 0;overflow-wrap:anywhere}
+</style>
+{% endblock %}
+{% block content %}
+<section class="card tip-panel">
+  <span class="tag">Razorpay · {{ 'Live payments' if live else 'Test mode' }}</span>
+  {% if totals %}
+    <h1>{{ 'Contributions' if live else 'Test contributions' }}</h1>
+    <p>₹{{ "{:,}".format(totals.total) }} across {{ totals.entries }} verified{{ '' if live else ' test' }} payments</p>
+    <h2>Latest 50 payments</h2>
+    {% for row in history %}
+    <div class="tip-row"><span>{{ row.payment_id }}<br>{{ row.verified_at[:16]|replace('T',' ') }} UTC</span><strong>₹{{ row.rupees }}</strong></div>
+    {% else %}<p>No verified tips yet.</p>{% endfor %}
+    <a href="{{ url_for('support') }}">Back to Support</a>
+  {% else %}
+    {% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
+    {% if tip and tip.payment_id %}
+      <h1>Thank you{% if user.name %}, {{ user.name }}{% endif %}!</h1>
+      <p>We verified your ₹{{ tip.rupees }}{{ ' tip.' if live else ' test tip. No money changed hands.' }}</p>
+      <a class="btn p" href="{{ url_for('jobs') }}">Back to jobs</a>
+    {% elif tip %}
+      <h1>Your ₹{{ tip.rupees }}{{ ' tip' if live else ' test tip' }}</h1>
+      {% if checkout %}
+      <p>Complete the {{ '' if live else 'test ' }}payment in a new tab, then return here to confirm it.</p>
+      <a class="btn p" id="open-tip" href="{{ checkout }}" target="_blank" rel="noopener noreferrer">Open Razorpay ↗</a>
+      {% endif %}
+      <form method="post" id="check-tip" action="{{ url_for('support') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="link" value="{{ tip.link_id }}">
+        <button class="btn ghost">Check payment status</button>
+      </form>
+      <a href="{{ url_for('support') }}">Back to Support</a>
+      {% if checkout %}
+      <script nonce="{{ g.script_nonce }}">
+        const checkTip = document.getElementById('check-tip');
+        document.getElementById('open-tip').addEventListener('click', () => {
+          history.replaceState(null, '', {{ url_for('support', tip=tip.link_id)|tojson }});
+          window.addEventListener('focus', () => checkTip.requestSubmit(), {once:true});
+        }, {once:true});
+      </script>
+      {% endif %}
+    {% else %}
+      <h1>Buy Jobspresso a coffee</h1>
+      <p>Found a role worth applying for? A small tip helps cover the cost of finding new openings and keeping listings up to date.</p>
+      <p class="sub">Tipping is optional and never affects your matches or credits.{% if not live %} Test payments use no real money.{% endif %}</p>
+      <form method="post" action="{{ url_for('support') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="amount">Choose a tip or enter your own (₹50–₹10,000)</label>
+        <div class="tip-options">
+          {% for amount in (50,100,200,500) %}
+          <button type="button" class="btn ghost" data-tip="{{ amount }}">₹{{ amount }}</button>
+          {% endfor %}
+        </div>
+        <input type="number" name="amount" id="amount" min="50" max="10000" step="1" value="50" required>
+        <button class="btn p" {% if not enabled %}disabled{% endif %}>Continue to {{ '' if live else 'test ' }}checkout</button>
+      </form>
+      {% if not enabled %}<p role="status">Checkout is currently unavailable.</p>{% endif %}
+      {% if pending %}
+      <details>
+        <summary>Already paid? Check recent unconfirmed tips</summary>
+        {% for item in pending %}
+        <p><a href="{{ url_for('support', tip=item.link_id) }}">₹{{ item.rupees }} · {{ item.link_id }}</a></p>
+        {% endfor %}
+      </details>
+      {% endif %}
+      <script nonce="{{ g.script_nonce }}">
+        document.querySelectorAll('[data-tip]').forEach(button => {
+          button.addEventListener('click', () => {
+            document.getElementById('amount').value = button.dataset.tip;
+          });
+        });
+      </script>
+    {% endif %}
+    {% if is_account_admin %}<p><a href="{{ url_for('tip_history') }}">View {{ '' if live else 'test ' }}contributions</a></p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

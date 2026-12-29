@@ -2140,3 +2140,13 @@ task after diagnosis before trying again. No automatic provider retries occur.
 
 Offline checks:
 `.\.venv\Scripts\python.exe -B -m unittest tests.test_job_relevance tests.relevance_browser_checks`.
+
+
+### Voluntary tips
+
+Support accepts one-time tips from signed-in users. Apply migrations
+`082_test_tips.sql` and `083_live_tips.sql` through the usual backed-up
+release process. Hosted checkout uses `LIVE_RAZORPAY_KEY_ID` and
+`LIVE_RAZORPAY_KEY_SECRET` from the private environment. Local checkout
+uses the Razorpay test keys. Confirmed payments appear at `/admin/tips`
+after the contributor checks payment status in Support.
