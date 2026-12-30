@@ -20,13 +20,14 @@ import zipfile
 import requests
 
 from scripts import deploy_pythonanywhere as legacy
+from scripts.hosted_release import LOCATION_REFERENCE, LOCATION_REFERENCE_PROOF
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
 MAX_STATUS_BYTES = 2048
 
 
-def release_archive(sha):
+def release_archive(sha, *, active_sha=None):
     legacy.revision(sha)
     head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True,
                           text=True, check=True, timeout=15).stdout.strip()
@@ -38,6 +39,14 @@ def release_archive(sha):
         raise ValueError('Release requires a clean tracked checkout')
     files = subprocess.run(['git', 'ls-files', '-z', 'backend', 'frontend', 'scripts'],
                            cwd=ROOT, capture_output=True, check=True, timeout=15).stdout.split(b'\0')
+    reuse_location = False
+    if active_sha is not None:
+        legacy.revision(active_sha)
+        difference = subprocess.run(['git', 'diff', '--quiet', active_sha, sha, '--', LOCATION_REFERENCE],
+                                    cwd=ROOT, capture_output=True, timeout=15)
+        if difference.returncode not in (0, 1):
+            difference.check_returncode()
+        reuse_location = difference.returncode == 0
     output = BytesIO()
     with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         for name in files:
@@ -50,6 +59,10 @@ def release_archive(sha):
             path = ROOT / relative
             if not path.is_file() or path.is_symlink():
                 raise ValueError('Release contains a missing or linked tracked file')
+            if reuse_location and relative.as_posix() == LOCATION_REFERENCE:
+                with path.open('rb') as source:
+                    archive.writestr(LOCATION_REFERENCE_PROOF, hashlib.file_digest(source, 'sha256').hexdigest())
+                continue
             archive.write(path, relative.as_posix())
     return output.getvalue()
 
@@ -216,11 +229,7 @@ def deploy_drive(sha):
     console = os.environ.get('PYTHONANYWHERE_CONSOLE_ID', '').strip()
     if not token or not re.fullmatch('[1-9][0-9]{0,11}', console):
         raise ValueError('Configure the hosting credential and existing deployment console')
-    content = release_archive(sha)
-    if len(content) > 12 * 1024**2:
-        raise ValueError('Release exceeds the hosted archive limit')
-    request = dict(sha=sha, archive_sha256=hashlib.sha256(content).hexdigest(), run_id=uuid.uuid4().hex)
-    run_id = request['run_id']
+    run_id = uuid.uuid4().hex
     directory = ROOT / 'data/ci-deployment-backups' / run_id
     directory.mkdir(parents=True, exist_ok=False)
     receipt = None
@@ -261,6 +270,10 @@ def deploy_drive(sha):
         if not isinstance(active, dict) or set(active) != {'sha'}:
             raise ValueError('An established active release is required')
         legacy.revision(active['sha'])
+        content = release_archive(sha, active_sha=active['sha'])
+        if len(content) > 12 * 1024**2:
+            raise ValueError('Release exceeds the hosted archive limit')
+        request = dict(sha=sha, archive_sha256=hashlib.sha256(content).hexdigest(), run_id=run_id)
         for name in ('scripts/hosted_release.py', 'wsgi.py'):
             old = get(legacy.ROOT / name, 131072)
             if old is None:

@@ -6,6 +6,7 @@ from io import BytesIO, StringIO
 import json
 import os
 import sqlite3
+from subprocess import CompletedProcess
 from pathlib import Path, PurePosixPath
 import tempfile
 import time
@@ -147,6 +148,54 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(target, root / '.releases' / SHA)
             self.assertEqual((target / 'backend/app.py').read_text(), 'safe content')
             self.assertEqual(symlink.call_count, 2)
+
+    def test_archive_reuses_only_an_unchanged_location_reference(self):
+        with tempfile.TemporaryDirectory(dir='tests') as directory:
+            root = Path(directory)
+            source = root / release.LOCATION_REFERENCE
+            source.parent.mkdir()
+            source.write_bytes(b'geographic reference fixture')
+            commands = [MagicMock(stdout=SHA + '\n'), MagicMock(stdout=''),
+                        MagicMock(stdout=release.LOCATION_REFERENCE.encode() + b'\0')]
+            for status in (0, 1):
+                with self.subTest(status=status), patch.object(api, 'ROOT', root), \
+                        patch.object(api.subprocess, 'run', side_effect=[*commands, CompletedProcess([], status)]):
+                    payload = api.release_archive(SHA, active_sha='d' * 40)
+                with zipfile.ZipFile(BytesIO(payload)) as archive:
+                    if status == 0:
+                        self.assertEqual(archive.namelist(), [release.LOCATION_REFERENCE_PROOF])
+                        self.assertEqual(archive.read(release.LOCATION_REFERENCE_PROOF).decode(),
+                                         hashlib.sha256(source.read_bytes()).hexdigest())
+                    else:
+                        self.assertEqual(archive.namelist(), [release.LOCATION_REFERENCE])
+
+    def test_reused_reference_requires_matching_active_contents(self):
+        for matches in (True, False):
+            with self.subTest(matches=matches), tempfile.TemporaryDirectory(dir='tests') as directory:
+                root = Path(directory).resolve()
+                archive_path = root / 'release.zip'
+                releases = root / '.releases'
+                active_sha = 'd' * 40
+                reference = releases / active_sha / release.LOCATION_REFERENCE
+                reference.parent.mkdir(parents=True)
+                reference.write_bytes(b'active geography')
+                checksum = hashlib.sha256(reference.read_bytes() if matches else b'different geography').hexdigest()
+                with zipfile.ZipFile(archive_path, 'w') as archive:
+                    for name in ('backend/app.py', 'backend/migrate.py',
+                                 'frontend/templates/index.html', 'frontend/static/main.css'):
+                        archive.writestr(name, 'safe content')
+                    archive.writestr(release.LOCATION_REFERENCE_PROOF, checksum)
+                request = self.request(hashlib.sha256(archive_path.read_bytes()).hexdigest())
+                with patch.object(release, 'ROOT', root), patch.object(release, 'DATA', root / 'data'), \
+                        patch.object(release, 'RELEASES', releases), patch.object(release, 'ARCHIVE', archive_path), \
+                        patch.object(Path, 'symlink_to'):
+                    if matches:
+                        target = release._extract(request, active_sha=active_sha)
+                        self.assertTrue((target / release.LOCATION_REFERENCE).samefile(reference))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'location reference checksum'):
+                            release._extract(request, active_sha=active_sha)
+                        self.assertFalse((releases / SHA).exists())
 
     def test_traversal_entry_is_rejected_before_activation(self):
         with tempfile.TemporaryDirectory(dir='tests') as directory:

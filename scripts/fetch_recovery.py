@@ -274,11 +274,14 @@ def attempt(conn, client, row, deadline, stop, *, prepared=None):
                        company_id, payload['count'])
 
 
-def run_round(client, deadline, stop, *, path=STATE_PATH, slots=None):
+def run_round(client, deadline, stop, *, path=STATE_PATH, slots=None, roster_only=False):
     """One bounded attempt per due company; the scheduler owns subsequent attempts."""
     worker.report_health(client, 'fetch', 'running')
     with closing(connect(path)) as conn, ExitStack() as cleanup:
-        synchronize(conn, client.call('companies').get('companies'))
+        catalog = client.call('companies?roster=1' if roster_only else 'companies')
+        if roster_only and catalog.get('roster') is not True:
+            raise ValueError('Hosted release did not confirm the refresh roster')
+        synchronize(conn, catalog.get('companies'))
         now = time.time()
         # Saved deadlines may have been persisted by a worker with a longer interval.
         # Recover due failures/uncertain transfers before routine saved refreshes.

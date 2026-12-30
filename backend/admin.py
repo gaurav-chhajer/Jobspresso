@@ -12,7 +12,7 @@ from pathlib import Path
 import requests
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 
-from backend import accounts, career_sources, hosting, matching_tasks, pipeline_skeleton as pipeline, store
+from backend import accounts, ats_board_catalog, career_sources, hosting, matching_tasks, pipeline_skeleton as pipeline, store
 
 PAGES = (('overview', 'Overview'), ('queue', 'Matching queue'), ('email', 'Email and delivery'),
          ('quotas', 'Quotas'), ('users', 'Users'), ('invites', 'Invitations'),
@@ -135,29 +135,11 @@ def register_routes(app, connection, context, now, database, uploads):
     def destination(page):
         return redirect(url_for('admin.page', page=page))
 
-    def roster_member(source):
-        from backend.ats_board_catalog import ROSTER_SOURCES
+    def roster_source(source):
         source = (source or '').rstrip('/')
         if source.startswith('yc-employer-'):
             source = 'https://www.ycombinator.com/companies/' + source.removeprefix('yc-employer-') + '/jobs'
-        return int(source in ROSTER_SOURCES)
-
-    def company_destination(board_slug, company_id=None):
-        linked = connection().execute('SELECT url FROM ats_board_catalog WHERE company_id=?', (company_id,))
-        scheduled = roster_member(board_slug) or any(roster_member(row['url']) for row in linked)
-        if not scheduled and company_id:
-            conn = connection()
-            conn.create_function('roster_member', 1, roster_member, deterministic=True)
-            scheduled = conn.execute(f'''SELECT 1 FROM companies c
-                JOIN worker_health h ON h.worker='fetch' AND h.company_id=c.id
-                WHERE c.id=? AND ({verified_roster_source})''',
-                (company_id, (now() - timedelta(hours=1)).isoformat())).fetchone()
-        scope = 'roster' if scheduled else 'other'
-        return redirect(url_for('admin.page', page='companies', scope=scope))
-
-    verified_roster_source = """roster_member(c.career_source) AND c.active=1 AND c.discovery_only=0
-        AND h.state IN ('success','running') AND COALESCE(h.error_code,'')=''
-        AND julianday(h.last_success_at)>=julianday(?)"""
+        return source
 
     def mcp_page(token=None):
         active = connection().execute(
@@ -270,10 +252,12 @@ def register_routes(app, connection, context, now, database, uploads):
             data['failed_tasks'] = data['failed_tasks'][:PAGE_SIZE]
             data['stale'] = conn.execute('SELECT COUNT(*) FROM scores WHERE is_stale=1').fetchone()[0]
         elif page == 'boards':
+            roster_urls = json.dumps(sorted(ats_board_catalog.REFRESH_ROSTER))
             data['board_catalog_total'] = conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0]
             data['catalog_states'] = conn.execute('''SELECT coalesce(i.state,'Pending'),count(*)
                 FROM ats_board_catalog b LEFT JOIN ats_board_ingestion i ON i.board_id=b.id
-                GROUP BY coalesce(i.state,'Pending') ORDER BY 1''').fetchall()
+                WHERE rtrim(b.url,'/') IN (SELECT value FROM json_each(?))
+                GROUP BY coalesce(i.state,'Pending') ORDER BY 1''', (roster_urls,)).fetchall()
             cutoff = int((stamp - timedelta(days=1)).timestamp())
             section('Catalog fetch freshness', ('Last acknowledged fetch', 'Boards'), '''
             SELECT CASE WHEN i.last_success_at IS NULL THEN 'No recorded success'
@@ -282,13 +266,15 @@ def register_routes(app, connection, context, now, database, uploads):
                         WHEN CAST(strftime('%s',i.last_success_at) AS INTEGER) < ? THEN 'Overdue'
                         ELSE 'Invalid or future timestamp' END, COUNT(*)
             FROM ats_board_catalog a LEFT JOIN ats_board_ingestion i ON i.board_id=a.id
+            WHERE rtrim(a.url,'/') IN (SELECT value FROM json_each(?))
             GROUP BY 1 ORDER BY 1
-            ''', (cutoff, int(stamp.timestamp()), cutoff))
+            ''', (cutoff, int(stamp.timestamp()), cutoff, roster_urls))
             section('Catalog errors by provider', ('Provider', 'Recorded error', 'Boards'), '''
             SELECT a.platform,i.error_code,COUNT(*) FROM ats_board_catalog a
             JOIN ats_board_ingestion i ON i.board_id=a.id WHERE i.error_code<>''
+            AND rtrim(a.url,'/') IN (SELECT value FROM json_each(?))
             GROUP BY a.platform,i.error_code ORDER BY COUNT(*) DESC,a.platform,i.error_code
-            ''')
+            ''', (roster_urls,))
             pattern = store.like_pattern(query)
             section('Registered ATS boards', ('Company', 'Platform', 'Board URL', 'CSV live status',
                                               'CSV job count', 'Existing company ID', 'Fetch state',
@@ -303,12 +289,12 @@ def register_routes(app, connection, context, now, database, uploads):
                        i.listing_count,i.eligible_count,i.saved_count,i.error_code
                        FROM ats_board_catalog b LEFT JOIN ats_board_ingestion i ON i.board_id=b.id
                        LEFT JOIN companies c ON c.id=b.company_id
-                       WHERE b.company_name LIKE ? ESCAPE '\\' OR b.platform LIKE ? ESCAPE '\\' OR b.url LIKE ? ESCAPE '\\'
-                       ORDER BY b.company_name,b.id''', (pattern, pattern, pattern), paged=True)
+                       WHERE rtrim(b.url,'/') IN (SELECT value FROM json_each(?))
+                       AND (b.company_name LIKE ? ESCAPE '\\' OR b.platform LIKE ? ESCAPE '\\' OR b.url LIKE ? ESCAPE '\\')
+                       ORDER BY b.company_name,b.id''', (roster_urls, pattern, pattern, pattern), paged=True)
         elif page == 'companies':
             data['board_catalog_total'] = conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0]
             choices = {
-                'scope': ('roster', 'other'),
                 'status': ('all', 'active', 'inactive'),
                 'health': ('all', 'attention', 'bad', 'warn', 'run', 'ok', 'off'),
                 'source': ('all', 'direct', 'discovery'),
@@ -327,35 +313,45 @@ def register_routes(app, connection, context, now, database, uploads):
                 key for key, value in career_sources.SOURCES.items() if value[1] == 'blocked'
             })
             placeholders = ','.join('?' for _ in unavailable) or 'NULL'
-            conn.create_function('roster_member', 1, roster_member, deterministic=True)
-            classified = f'''WITH company_states AS (
-                SELECT c.*,
+            if request.args.get('scope', 'roster') not in ('roster', 'other'):
+                return 'Choose valid company filters and sorting.', 400
+            conn.create_function('roster_source', 1, roster_source, deterministic=True)
+            classified = f'''WITH roster AS (
+                SELECT key source,value name FROM json_each(?)
+            ), candidates AS (
+                SELECT career_source source,id company_id,1 priority FROM companies WHERE career_source IS NOT NULL
+                UNION ALL SELECT roster_source(board_slug),id,2 FROM companies
+                UNION ALL SELECT rtrim(url,'/'),company_id,3 FROM ats_board_catalog WHERE company_id IS NOT NULL
+            ), ranked AS (
+                SELECT candidates.*,row_number() OVER (PARTITION BY source ORDER BY priority,company_id) rank
+                FROM candidates WHERE source IN (SELECT source FROM roster)
+            ), company_states AS (
+                SELECT c.id,coalesce(c.name,r.name) name,r.source,c.ats_type,c.board_slug,c.career_source,
+                    coalesce(c.active,0) active,coalesce(c.discovery_only,0) discovery_only,
                     CASE WHEN i.state='verified' THEN 'success'
                          WHEN i.state IS NOT NULL THEN 'failed' ELSE h.state END fetch_state,
                     coalesce(i.fetched_at,h.updated_at) fetch_updated_at,
                     coalesce(i.error_code,h.error_code) fetch_error,
                     coalesce(i.board_id,h.company_id) fetch_report_id,
                     CASE WHEN c.career_source IN ({placeholders}) THEN 1 ELSE 0 END unavailable
-                FROM companies c LEFT JOIN worker_health h ON h.worker='fetch' AND h.company_id=c.id
+                FROM roster r LEFT JOIN ranked m ON m.source=r.source AND m.rank=1
+                LEFT JOIN companies c ON c.id=m.company_id
+                LEFT JOIN worker_health h ON h.worker='fetch' AND h.company_id=c.id
                 LEFT JOIN ats_board_ingestion i ON i.board_id=c.catalog_board_id
-                WHERE c.name LIKE ? ESCAPE '\\' AND (roster_member(c.board_slug) OR EXISTS (
-                    SELECT 1 FROM ats_board_catalog b WHERE b.company_id=c.id AND roster_member(b.url)
-                ) OR COALESCE(({verified_roster_source}),0))=?
+                WHERE coalesce(c.name,r.name) LIKE ? ESCAPE '\\' OR r.name LIKE ? ESCAPE '\\'
             ), classified AS (
                 SELECT *, CASE
                     WHEN active=0 OR discovery_only=1 THEN 'off'
                     WHEN fetch_error<>'' OR fetch_state='failed'
                         OR (fetch_state='running' AND julianday(fetch_updated_at)<julianday(?))
-                        OR (fetch_state='success' AND julianday(fetch_updated_at)<julianday(?) -
-                            CASE WHEN catalog_board_id IS NOT NULL AND NOT roster_member(board_slug)
-                                 THEN 47.0/24 ELSE 0 END) THEN 'bad'
+                        OR (fetch_state='success' AND julianday(fetch_updated_at)<julianday(?)) THEN 'bad'
                     WHEN unavailable=1 OR fetch_report_id IS NULL THEN 'warn'
                     WHEN fetch_state='running' THEN 'run'
                     ELSE 'ok' END health
                 FROM company_states
             ) '''
-            parameters = (*unavailable, store.like_pattern(query),
-                          (stamp - timedelta(hours=1)).isoformat(), int(selected['scope'] == 'roster'),
+            search_pattern = store.like_pattern(query)
+            parameters = (json.dumps(ats_board_catalog.REFRESH_ROSTER), *unavailable, search_pattern, search_pattern,
                           (stamp - timedelta(minutes=15)).isoformat(), (stamp - timedelta(hours=1)).isoformat())
             data['company_counts'] = dict(conn.execute(classified + '''SELECT COUNT(*) total,
                 COALESCE(SUM(active=1),0) active, COALESCE(SUM(active=0),0) inactive,
@@ -388,7 +384,7 @@ def register_routes(app, connection, context, now, database, uploads):
                 (SELECT COUNT(*) FROM company_subscriptions sub WHERE sub.company_id=c.id) subscribers,
                 (SELECT COUNT(*) FROM jobs j WHERE j.company_id=c.id AND j.is_active=1) openings,
                 (SELECT MAX(last_seen_at) FROM jobs j WHERE j.company_id=c.id) last_seen
-                FROM classified c''' + where + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?',
+                FROM classified c''' + where + ' ORDER BY ' + order + ',c.source LIMIT ? OFFSET ?',
                 (*parameters, *filters, PAGE_SIZE, offset)).fetchall()
             data.update(company_filters=selected, company_filtered_total=total, admin_number=number,
                         admin_more=offset + len(rows) < total, admin_companies=[dict(row) for row in rows])
@@ -691,7 +687,7 @@ def register_routes(app, connection, context, now, database, uploads):
             flash('That board already exists or its source configuration is invalid.')
         else:
             flash('Company saved. No external fetch was performed.')
-        return company_destination(slug, cid)
+        return destination('companies')
 
     @routes.post('/admin/companies/<int:company_id>/check')
     def company_check(company_id):
@@ -731,7 +727,7 @@ def register_routes(app, connection, context, now, database, uploads):
         with conn:
             audit(conn,g.user['id'],'check_board','company',company_id,now(),result)
         flash(message)
-        return company_destination(company['board_slug'], company_id)
+        return destination('companies')
 
     @routes.post('/admin/invites/action')
     def invitation_action():

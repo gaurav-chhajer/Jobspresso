@@ -32,6 +32,25 @@ def title_profile(titles=None):
 
 
 class CloudEndpointTests(unittest.TestCase):
+    def test_worker_lists_only_active_roster_feeds_and_the_yc_aggregate(self):
+        from backend import ats_board_catalog
+
+        self.conn.executemany("""INSERT INTO companies(name,ats_type,board_slug,career_source,active)
+            VALUES(?,'lever',?,?,?)""", (
+                ('Roster direct', 'fixture-roster-direct', 'adobe', 1),
+                ('Archive only', 'fixture-archive-only', None, 1),
+                ('Disabled roster', 'fixture-roster-disabled', None, 0),
+                ('YC aggregate', 'fixture-roster-yc', 'yc', 1),
+            ))
+        self.conn.commit()
+        with patch.object(ats_board_catalog, 'ROSTER_SOURCES', frozenset({'adobe', 'fixture-roster-disabled'})):
+            response = self.call('companies?roster=1')
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json['roster'], True)
+        self.assertEqual({row['name'] for row in response.json['companies']}, {'Roster direct', 'YC aggregate'})
+        self.assertIn('Archive only', {row['name'] for row in self.call('companies').json['companies']})
+        self.assertIsNotNone(self.conn.execute("SELECT 1 FROM companies WHERE board_slug='fixture-archive-only'").fetchone())
+
     def test_score_coverage_paginates_counts_and_requires_worker_authentication(self):
         with self.conn:
             self.conn.execute("UPDATE scores SET is_stale=0 WHERE job_id=1")

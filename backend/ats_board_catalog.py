@@ -13,16 +13,17 @@ MAX_CSV_ROWS = 50000
 ROSTER_PATH = Path(__file__).resolve().parents[1] / 'scripts' / 'refresh_roster.csv'
 
 
-def roster_sources():
+def refresh_roster():
     with ROSTER_PATH.open(encoding='utf-8', newline='') as stream:
         rows = list(csv.DictReader(stream,strict=True))
-    sources = {row['source'].rstrip('/') for row in rows}
-    if len(rows)!=2000 or len(sources)!=2000 or '' in sources:
+    roster = {row['source'].rstrip('/'): row['company'].strip() for row in rows}
+    if len(rows)!=2000 or len(roster)!=2000 or '' in roster or not all(roster.values()):
         raise ValueError('Invalid refresh roster')
-    return frozenset(sources)
+    return roster
 
 
-ROSTER_SOURCES = roster_sources()
+REFRESH_ROSTER = refresh_roster()
+ROSTER_SOURCES = frozenset(REFRESH_ROSTER)
 FIELDS = {'platform', 'company', 'url', 'live', 'job_count'}
 HOSTS = {'ashby': 'jobs.ashbyhq.com', 'greenhouse': 'boards.greenhouse.io',
          'lever': 'jobs.lever.co', 'smartrecruiters': 'jobs.smartrecruiters.com',

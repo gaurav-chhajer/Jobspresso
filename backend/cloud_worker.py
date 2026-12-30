@@ -236,11 +236,23 @@ def register_routes(application, connection, database):
 
     @routes.get("/companies")
     def companies():
-        rows = connection().execute("""SELECT id,name,ats_type,board_slug,career_source FROM companies
-            WHERE active=1 AND discovery_only=0 AND catalog_board_id IS NULL ORDER BY id LIMIT ?""", (MAX_COMPANIES + 1,)).fetchall()
+        from backend.ats_board_catalog import ROSTER_SOURCES
+
+        roster = store.integer(request.args.get('roster', '0'), 0, 1)
+        sources = json.dumps(sorted(ROSTER_SOURCES)) if roster else '[]'
+        rows = connection().execute("""WITH roster AS (SELECT value FROM json_each(?))
+            SELECT c.id,c.name,c.ats_type,c.board_slug,c.career_source FROM companies c
+            WHERE c.active=1 AND c.discovery_only=0 AND c.catalog_board_id IS NULL
+            AND (?=0 OR c.career_source='yc' OR c.career_source IN roster OR c.board_slug IN roster
+                OR EXISTS (SELECT 1 FROM ats_board_catalog b
+                           WHERE b.company_id=c.id AND rtrim(b.url,'/') IN roster))
+            ORDER BY c.id LIMIT ?""", (sources, roster, MAX_COMPANIES + 1)).fetchall()
         if len(rows) > MAX_COMPANIES:
             raise ValueError("Too many companies for one daily cycle")
-        return {"companies": [dict(row, fingerprint=fingerprint(dict(row))) for row in rows]}
+        payload = {"companies": [dict(row, fingerprint=fingerprint(dict(row))) for row in rows]}
+        if roster:
+            payload['roster'] = True
+        return payload
 
     @routes.post('/health')
     def health():

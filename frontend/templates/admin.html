@@ -53,11 +53,6 @@
   {% endif %}
 {% elif admin_page=='companies' %}
 {% set ns = company_counts %}
-<nav class="actions spaced" aria-label="Company lists">
-  {% for scope, label in [('roster', 'Scheduled companies'), ('other', 'Other companies')] %}
-  <a class="btn {{ 'p' if company_filters.scope == scope else 'ghost' }}" href="{{ url_for('admin.page', page='companies', scope=scope, q=admin_query or none) }}"{% if company_filters.scope == scope %} aria-current="page"{% endif %}>{{ label }}</a>
-  {% endfor %}
-</nav>
 
 {# 1. Pipeline status: two worker signals on one line, long explanation tucked away #}
 <section class="co-health" aria-label="Worker health">
@@ -108,16 +103,16 @@
     {% set h = worker_health.get(('fetch', c.id)) %}
     {% set health = c.health %}
     <tr class="co-row" data-name="{{ c.name|lower }}" data-active="{{ 1 if c.active else 0 }}" data-discovery="{{ 1 if c.discovery_only else 0 }}" data-health="{{ health }}" data-attention="{{ 1 if health in ('bad','warn') else 0 }}" data-rank="{{ {'bad':0,'warn':1,'run':2,'ok':3,'off':4}[health] }}" data-subscribers="{{ c.subscribers or 0 }}" data-jobs="{{ c.openings or 0 }}">
-      <td data-label="Company"><b class="co-name">{{ c.name }}</b><small class="co-src">{{ c.career_source or c.ats_type|title }}</small>{% if c.discovery_only %}<span class="badge">Discovery only</span>{% endif %}</td>
+      <td data-label="Company"><b class="co-name">{{ c.name }}</b><small class="co-src">{{ c.career_source or c.ats_type or c.source }}</small>{% if c.discovery_only %}<span class="badge">Discovery only</span>{% endif %}</td>
       <td data-label="Status"><span class="pill2 {{ 'on' if c.active else 'off' }}">{{ 'Active' if c.active else 'Inactive' }}</span></td>
       <td data-label="Fetch health">
-        <span class="hstate {{ health }}"><span class="dot {{ health }}" aria-hidden="true"></span>{% if not c.active %}Not fetching{% elif c.discovery_only %}Web discovery{% elif c.unavailable %}Unavailable / unverified{% elif h %}{{ h.display_state }}{% else %}Not reported{% endif %}</span>
+        <span class="hstate {{ health }}"><span class="dot {{ health }}" aria-hidden="true"></span>{% if not c.id %}No company record{% elif not c.active %}Not fetching{% elif c.discovery_only %}Web discovery{% elif c.unavailable %}Unavailable / unverified{% elif h %}{{ h.display_state }}{% else %}Not reported{% endif %}</span>
         {% if c.discovery_only %}<small>No scheduled direct feed.</small>{% else %}
         <small>{% if h and h.last_success_at %}Last saved {{ h.last_success_at|admin_time }}{% elif h %}Never saved{% elif health!='off' %}No fetch report yet{% endif %}{% if h and h.error_code %} · <span class="co-err">{{ h.error_code }}</span>{% endif %}</small>
         {% endif %}</td>
       <td class="num" data-label="Active jobs">{{ c.openings }}<small>{% if c.last_seen %}Seen {{ c.last_seen|admin_time }}{% else %}Last seen unavailable{% endif %}</small></td>
       <td class="num" data-label="Subscribers">{{ c.subscribers }}</td>
-      <td class="co-act"><button class="btn ghost sbtn" type="button" data-open-dialog="company-{{ c.id }}">Manage</button>
+      <td class="co-act">{% if c.id %}<button class="btn ghost sbtn" type="button" data-open-dialog="company-{{ c.id }}">Manage</button>
         <dialog class="admin-drawer co-drawer" id="company-{{ c.id }}" aria-labelledby="company-{{ c.id }}-t">
           <div class="dialog-heading"><div><h2 id="company-{{ c.id }}-t">{{ c.name }}</h2><p class="sub">{{ c.career_source or c.ats_type|title }} · {{ 'Active' if c.active else 'Inactive' }}{% if c.discovery_only %} · Discovery only{% endif %}</p></div><button class="btn ghost" type="button" data-close-dialog>Close</button></div>
           <section class="co-sec"><h3>Latest fetch</h3>
@@ -130,7 +125,7 @@
             <form method="post" action="{{ url_for('admin.company_check',company_id=c.id) }}" class="page-form">{{ csrf() }}<label><input type="checkbox" name="confirm_check" value="yes" required> Run a real read-only source request</label><button class="btn sbtn">Check board</button></form>
             {% endif %}</section>
           <section class="co-sec"><h3>Edit company</h3>{{ company_form(c) }}</section>
-        </dialog></td>
+        </dialog>{% endif %}</td>
     </tr>
   {% else %}<tr><td colspan="6">No companies.</td></tr>{% endfor %}
   </tbody></table></div>

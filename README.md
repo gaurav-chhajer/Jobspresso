@@ -1233,6 +1233,9 @@ publishes the exact commit/run request, re-enables and reloads the app, and requ
 a successful matching deployment status and active revision. The current active
 code remains available for rollback if preparation fails. Backups are required
 only when migrations are pending; ordinary code releases do not copy the database.
+When the geography reference is unchanged, the deployment verifies the active
+file's SHA-256 and links it into the new release. A changed reference is included
+in the release archive.
 If hosting disk quota is exhausted, reclaim only explicitly approved archived
 code before retrying. A partial `.releases/<commit>.staging` directory is retained
 for inspection and blocks reuse of that commit's extraction directory. Preserve
@@ -2087,6 +2090,10 @@ an officially confirmed site before activation.
 
 Scheduled catalog reads target the URLs in `scripts/refresh_roster.csv` every
 30 minutes. The worker also drains outstanding transfers outside that roster.
+Scheduled direct company fetches also use the roster, including linked ATS boards and
+the YC feed that reads individual roster employer pages. Admin Companies lists
+every roster entry, and the ATS board list shows the roster's registered boards.
+The full ATS inventory is retained for future use.
 Migration 085 adds five Lever boards to populated catalogs without replacing
 existing records. For a new catalog, include `scripts/refresh_lever_boards.csv`
 in the inventory imports after loading the main catalog.

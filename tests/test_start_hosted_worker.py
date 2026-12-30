@@ -250,7 +250,7 @@ class QueuedWorkerTests(unittest.TestCase):
         with patch.object(watch_hosted_jobs.fetch_recovery, 'run_round') as fetch, \
                 patch.object(watch_hosted_jobs.time, 'monotonic', side_effect=[100, 120]):
             self.assertEqual(watch_hosted_jobs._fetch_loop('client', stop), 0)
-        fetch.assert_called_once_with('client', 100 + runner.MATCHING_SECONDS, stop)
+        fetch.assert_called_once_with('client', 100 + runner.MATCHING_SECONDS, stop, slots=None, roster_only=True)
         stop.wait.assert_called_once_with(40)
 
     def test_catalog_failure_keeps_recovery_scheduler_alive(self):
@@ -268,8 +268,9 @@ class QueuedWorkerTests(unittest.TestCase):
         sessions = [MagicMock() for _ in range(3)]
         shared_stop = []
 
-        def fetch(client, deadline, stop, *, slots):
+        def fetch(client, deadline, stop, *, slots, roster_only):
             self.assertIsInstance(slots,threading.BoundedSemaphore)
+            self.assertTrue(roster_only)
             self.assertTrue(scoring_started.wait(2))
             count.append(1)
             client.call('snapshot', {'jobs': []})
@@ -313,8 +314,9 @@ class QueuedWorkerTests(unittest.TestCase):
         scorer = MagicMock()
         scorer_thread = []
 
-        def fetch(client, deadline, stop, *, slots):
+        def fetch(client, deadline, stop, *, slots, roster_only):
             self.assertIsInstance(slots,threading.BoundedSemaphore)
+            self.assertTrue(roster_only)
             client.call('snapshot', {'jobs': [{'id': 1}]})
             snapshot_saved.set()
             self.assertTrue(score_saved.wait(2), 'Scoring waited for fetching to finish')

@@ -27,6 +27,8 @@ ARCHIVE = DATA / 'deploy-release.zip'
 MAX_ARCHIVE_BYTES = 12 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 24 * 1024 * 1024
 MAX_FILES = 300
+LOCATION_REFERENCE = 'backend/location_reference.json.gz'
+LOCATION_REFERENCE_PROOF = 'backend/.reuse-location-reference'
 logger = logging.getLogger(__name__)
 
 
@@ -100,7 +102,7 @@ def _pipeline_lock():
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def _extract(request):
+def _extract(request, *, active_sha=None):
     target = RELEASES / request['sha']
     if target.is_dir():
         return target
@@ -118,19 +120,40 @@ def _extract(request):
     try:
         with zipfile.ZipFile(ARCHIVE) as archive:
             files = archive.infolist()
-            if len(files) > MAX_FILES or sum(item.file_size for item in files) > MAX_EXTRACTED_BYTES:
+            extracted_bytes = sum(item.file_size for item in files)
+            if len(files) > MAX_FILES or extracted_bytes > MAX_EXTRACTED_BYTES:
                 raise ValueError('Release contains too many or oversized files')
+            reuse_location = None
             for item in files:
                 name = PurePosixPath(item.filename)
                 if (item.is_dir() or name.is_absolute() or '..' in name.parts or '\\' in item.filename or
                         not name.parts or name.parts[0] not in {'backend', 'frontend', 'scripts'} or
                         (item.external_attr >> 16) & 0o170000 not in (0, 0o100000)):
                     raise ValueError('Release archive contains an unsafe path')
+                if item.filename == LOCATION_REFERENCE_PROOF:
+                    if reuse_location is not None or item.file_size != 64:
+                        raise ValueError('Invalid reused location reference checksum')
+                    reuse_location = archive.read(item).decode('ascii')
+                    if not re.fullmatch(r'[0-9a-f]{64}', reuse_location):
+                        raise ValueError('Invalid reused location reference checksum')
+                    continue
                 destination = temporary.joinpath(*name.parts)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(item) as source, destination.open('xb') as output:
                     while chunk := source.read(65536):
                         output.write(chunk)
+        if reuse_location is not None:
+            _metadata({'sha': active_sha})
+            source = RELEASES.resolve() / active_sha / LOCATION_REFERENCE
+            destination = temporary / LOCATION_REFERENCE
+            if (source.resolve() != source or not source.is_file() or destination.exists()
+                    or extracted_bytes + source.stat().st_size > MAX_EXTRACTED_BYTES):
+                raise ValueError('Unsafe or missing active location reference')
+            with source.open('rb') as handle:
+                if hashlib.file_digest(handle, 'sha256').hexdigest() != reuse_location:
+                    raise ValueError('Active location reference checksum does not match the release')
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.hardlink_to(source)
         for required in ('backend/app.py', 'backend/migrate.py', 'frontend/templates', 'frontend/static'):
             if not (temporary / required).exists():
                 raise ValueError('Release is missing an application component')
@@ -304,7 +327,7 @@ def prepare_drive_release(request, expected_active):
             _atomic_json(status, dict(stage='upload_ready', **request))
             _console_message(dict(stage='archive_uploaded', **request), deadline)
             stage = 'extract'
-            release = _extract(request)
+            release = _extract(request, active_sha=expected_active)
             stage = 'migrations'
             receipt = _drive_migrations(release, request, status, deadline)
             stage = 'startup'

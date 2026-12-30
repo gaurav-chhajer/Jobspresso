@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from backend import admin, accounts, pipeline_skeleton as pipeline, scoring_feedback, store, tracker_analytics
+from backend import admin, accounts, ats_board_catalog, pipeline_skeleton as pipeline, scoring_feedback, store, tracker_analytics
 from backend.app import create_app
 from backend.migrate import apply_migrations
 from tests import test_web_flows
@@ -79,15 +79,18 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertEqual(client.post('/mcp', base_url='https://other.example.test').status_code, 403)
 
     def test_ats_board_catalog_is_searchable_paginated_and_admin_only(self):
+        self.use_test_roster('https://jobs.ashbyhq.com/catalog-%d' % index for index in range(35))
         self.conn.executemany('''INSERT INTO ats_board_catalog
             (platform,company_name,url,reported_live,reported_job_count,source_sha256,imported_at)
             VALUES('ashby',?,?,1,3,?,?)''',
             [('Catalog %03d' % i, 'https://jobs.ashbyhq.com/catalog-%d' % i, 'a' * 64, NOW.isoformat())
              for i in range(35)])
+        self.conn.execute('''INSERT INTO ats_board_catalog(platform,company_name,url,source_sha256,imported_at)
+            VALUES('ashby','Catalog archive','https://jobs.ashbyhq.com/catalog-archive',?,?)''', ('a' * 64, NOW.isoformat()))
         self.conn.commit()
         first = self.client.get('/admin/area/boards?q=Catalog')
         self.assertEqual(first.status_code, 200)
-        self.assertIn(b'35 boards registered', first.data)
+        self.assertIn(b'36 boards registered', first.data)
         self.assertNotIn(b'Catalog verification', first.data)
         self.assertIn(b'Catalog fetch freshness', first.data)
         self.assertIn(b'No recorded success', first.data)
@@ -99,6 +102,7 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertNotIn(b'Catalog 034', first.data)
         second = self.client.get('/admin/area/boards?q=Catalog&p=2')
         self.assertIn(b'Catalog 034', second.data)
+        self.assertNotIn(b'Catalog archive', second.data)
         self.assertNotIn(b'Catalog 000', second.data)
         self.assertNotIn(b'Catalog 000', self.client.get('/admin/area/boards?q=NoMatch').data)
         self.conn.execute('UPDATE accounts SET is_admin=0 WHERE user_id=1')
@@ -134,7 +138,7 @@ class AdminIntegrationTests(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
 
-    def test_companies_default_to_refresh_roster_and_keep_other_companies_accessible(self):
+    def test_companies_only_display_the_roster_and_keep_other_company_records(self):
         self.conn.executemany(
             "INSERT INTO companies(name,ats_type,board_slug) VALUES(?,'ashby',?)",
             [('ScopeCo Scheduled', 'https://jobs.ashbyhq.com/astra/'),
@@ -156,14 +160,16 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertIn(b'ScopeCo YC', scheduled.data)
         self.assertNotIn(b'ScopeCo Other', scheduled.data)
         other = self.client.get('/admin/area/companies?scope=other&q=ScopeCo&reset=1')
-        self.assertIn(b'Showing 1 of 1 companies', other.data)
-        self.assertIn(b'ScopeCo Other', other.data)
-        self.assertNotIn(b'ScopeCo Scheduled', other.data)
-        self.assertNotIn(b'ScopeCo Linked', other.data)
-        self.assertNotIn(b'ScopeCo YC', other.data)
+        self.assertIn(b'Showing 3 of 3 companies', other.data)
+        self.assertNotIn(b'ScopeCo Other', other.data)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM companies WHERE name LIKE 'ScopeCo%'").fetchone()[0], 4)
+        self.assertIn(b'Showing 30 of 2000 companies', self.client.get('/admin/area/companies').data)
+        with patch.object(ats_board_catalog, 'REFRESH_ROSTER', {'unregistered': 'MissingRosterCompany'}):
+            missing = self.client.get('/admin/area/companies?q=MissingRosterCompany')
+        self.assertIn(b'Showing 1 of 1 companies', missing.data)
+        self.assertIn(b'No company record', missing.data)
 
-    def test_roster_includes_verified_registered_sources(self):
+    def test_roster_includes_registered_sources_regardless_of_fetch_health(self):
         for key, state, age in [('adobe', 'success', 10), ('airbnb', 'failed', 10), ('alpaca', 'success', 61)]:
             company_id = self.conn.execute(
                 "INSERT INTO companies(name,ats_type,board_slug,career_source) VALUES(?,'lever',?,?)",
@@ -176,12 +182,18 @@ class AdminIntegrationTests(unittest.TestCase):
             )
         self.conn.commit()
         page = self.client.get('/admin/area/companies?q=LegacyCo')
-        self.assertIn(b'Showing 1 of 1 companies', page.data)
+        self.assertIn(b'Showing 3 of 3 companies', page.data)
         self.assertIn(b'LegacyCo adobe', page.data)
-        self.assertNotIn(b'LegacyCo airbnb', page.data)
-        self.assertNotIn(b'LegacyCo alpaca', page.data)
+        self.assertIn(b'LegacyCo airbnb', page.data)
+        self.assertIn(b'LegacyCo alpaca', page.data)
+
+    def use_test_roster(self, sources):
+        roster = patch.object(ats_board_catalog, 'REFRESH_ROSTER', {source: source for source in sources})
+        roster.start()
+        self.addCleanup(roster.stop)
 
     def test_company_filters_run_before_pagination_and_preserve_totals(self):
+        self.use_test_roster('pageco-%d' % index for index in range(47))
         self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active) VALUES(?,'lever',?,?)",
                               [('PageCo %03d' % i, 'pageco-%d' % i, int(i < 40)) for i in range(47)])
         self.conn.commit()
@@ -217,11 +229,12 @@ class AdminIntegrationTests(unittest.TestCase):
             response = self.client.get('/admin/area/companies?scope=other&q=PageCo&sort=' + order)
             self.assertLess(response.data.index(b'PageCo 046'), response.data.index(b'PageCo 000'))
 
-    def test_catalog_filters_use_daily_source_proof_and_preserve_failure_visibility(self):
+    def test_catalog_filters_use_recent_roster_proof_and_preserve_failure_visibility(self):
+        self.use_test_roster(['https://jobs.ashbyhq.com/daily-catalog'])
         board=self.conn.execute("INSERT INTO ats_board_catalog(platform,company_name,url,source_sha256,imported_at) VALUES('ashby','Daily Catalog','https://jobs.ashbyhq.com/daily-catalog',?,?)",('a'*64,NOW.isoformat())).lastrowid
         company=self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,catalog_board_id) VALUES('Daily Catalog','ashby','https://jobs.ashbyhq.com/daily-catalog',?)",(board,)).lastrowid
         self.conn.execute('UPDATE ats_board_catalog SET company_id=? WHERE id=?',(company,board))
-        stamp=(NOW-timedelta(hours=24)).isoformat()
+        stamp=(NOW-timedelta(minutes=30)).isoformat()
         self.conn.execute("INSERT INTO ats_board_ingestion(board_id,state,fetched_at,updated_at,last_success_at) VALUES(?,'verified',?,?,?)",(board,stamp,stamp,stamp))
         self.conn.commit()
         page=self.client.get('/admin/area/companies?scope=other&q=Daily+Catalog&health=ok')
@@ -241,6 +254,7 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertIn(b'Showing 1 of 1 companies',page.data)
 
     def test_company_health_filters_cover_the_full_catalog(self):
+        self.use_test_roster('healthco-%d' % index for index in range(50))
         for index in range(50):
             company_id = self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only,career_source) VALUES(?,'lever',?,?,?,?)",
                 ('HealthCo %03d' % index, 'healthco-%d' % index, int(index != 47), int(index == 46),
@@ -263,6 +277,7 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertIn(b'HealthCo 047', response.data)
 
     def test_company_counts_cover_all_search_results_on_every_page(self):
+        self.use_test_roster('countco-%d' % index for index in range(65))
         self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only) VALUES(?,'lever',?,?,?)",
                               [('CountCo %03d' % i, 'countco-%d' % i, int(i % 2 == 0), int(i % 3 == 0))
                                for i in range(65)])
@@ -276,6 +291,7 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertIn(b'data-total="0"', empty.data)
 
     def test_discovery_companies_are_not_failed_direct_feeds_or_checkable_boards(self):
+        self.use_test_roster(['https://www.ycombinator.com/companies/example/jobs'])
         company_id = self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only) VALUES('DiscoverySourceOnly','greenhouse','yc-employer-example',1,1)").lastrowid
         self.conn.commit()
         response = self.client.get('/admin/area/companies?scope=other&q=DiscoverySourceOnly')

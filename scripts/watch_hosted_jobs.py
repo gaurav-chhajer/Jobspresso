@@ -127,10 +127,8 @@ def _fetch_loop(client, stop, slots=None):
                 except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError) as error:
                     logger.error('Web discovery stopped: error=%s; direct feed recovery continues', type(error).__name__)
         try:
-            if slots is None:
-                fetch_recovery.run_round(client, started + worker.MATCHING_SECONDS, stop)
-            else:
-                fetch_recovery.run_round(client,started+worker.MATCHING_SECONDS,stop,slots=slots)
+            fetch_recovery.run_round(client, started + worker.MATCHING_SECONDS, stop,
+                                     slots=slots, roster_only=True)
         except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
             worker.report_health(client,'fetch','failed',error_code='worker_error')
             logger.error('Fetch recovery deferred: error=%s; durable work retained', type(error).__name__)
