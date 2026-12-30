@@ -201,6 +201,27 @@ class CatalogSourceTests(unittest.TestCase):
         with patch.object(sources.time,'monotonic',return_value=10),patch.object(sources.CatalogFeed,'json',return_value=value),self.assertRaises(ValueError):
             sources.prepare_job(self.board('workday'),row,100)
 
+    def test_wells_fargo_numbered_posting_requires_the_exact_official_detail(self):
+        board = {'platform': 'workday', 'url': 'https://wf.wd1.myworkdayjobs.com/wellsfargojobs'}
+        path = '/job/City/Engineer_R-123456-1'
+        page = dict(total=1, jobPostings=[dict(title='Engineer', externalPath=path, locationsText='City')])
+        with patch.object(sources.time, 'monotonic', return_value=10), \
+                patch.object(sources.CatalogFeed, 'json', return_value=page):
+            row = sources.fetch(board, 100)[0]
+        detail = dict(jobReqId='R-123456', title='Engineer', jobDescription='Python required',
+                      location='City', externalUrl='https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs' + path)
+        with patch.object(sources.time, 'monotonic', return_value=10), \
+                patch.object(sources.CatalogFeed, 'json', return_value={'jobPostingInfo': detail}):
+            prepared = sources.prepare_job(board, row, 100)
+        self.assertEqual(prepared['external_id'], 'R-123456-1')
+        self.assertEqual(prepared['raw_json']['descriptionHtml'], 'Python required')
+        for altered in ({'jobReqId': 'R-123457'}, {'title': 'Other role'},
+                        {'externalUrl': detail['externalUrl'].replace('Engineer_', 'Other_')}):
+            with self.subTest(altered=altered), patch.object(sources.time, 'monotonic', return_value=10), \
+                    patch.object(sources.CatalogFeed, 'json', return_value={'jobPostingInfo': dict(detail, **altered)}):
+                with self.assertRaisesRegex(ValueError, 'candidate identity changed'):
+                    sources.prepare_job(board, row, 100)
+
 
 if __name__=='__main__':
     unittest.main()

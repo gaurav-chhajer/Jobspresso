@@ -348,8 +348,16 @@ def prepare_job(board, row, deadline, stop=None):
                     urlsplit(path).query or urlsplit(path).fragment):
                 raise ValueError('Invalid Workday candidate detail path')
             value = feed.json(path)['jobPostingInfo']
-            if value.get('jobReqId')!=identity:
-                raise ValueError('Workday candidate identity changed')
+            requisition = value.get('jobReqId')
+            if requisition != identity:
+                # Wells Fargo can publish a numbered posting under the base requisition.
+                # Require the exact official posting URL and title before accepting the detail.
+                public_url = 'https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs/job/' + path[len(prefix):]
+                if not (canonical == 'https://wf.wd1.myworkdayjobs.com/wellsfargojobs'
+                        and isinstance(requisition, str) and re.fullmatch(r'R-[0-9]+', requisition)
+                        and isinstance(identity, str) and re.fullmatch(re.escape(requisition) + r'-[1-9][0-9]*', identity)
+                        and value.get('externalUrl') == public_url and value.get('title') == result['title']):
+                    raise ValueError('Workday candidate identity changed')
             description = value['jobDescription']
             result['title'] = _text(value['title'],'title',1000)
             places = value.get('additionalLocations') or []
