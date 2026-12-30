@@ -120,7 +120,7 @@ SOURCES = {
     'chainguard': ('Chainguard', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'minio': ('MinIO', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'renaissance': ('Renaissance Learning', 'greenhouse', 'https://boards-api.greenhouse.io'),
-    'logicgate': ('LogicGate', 'greenhouse', 'https://boards-api.greenhouse.io'),
+    'logicgate': ('LogicGate', 'ashby', 'https://api.ashbyhq.com'),
     'faire': ('Faire', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'cengage': ('Cengage Group', 'workday', 'https://cengage.wd5.myworkdayjobs.com'),
     'vgs': ('VGS (Very Good Security)', 'lever', 'https://api.lever.co'),
@@ -173,7 +173,7 @@ BOARD_SLUGS = {'instrumentl': 'Instrumentl', 'sourcegraph': 'sourcegraph91',
                'automattic': 'automatticcareers', 'smartworking': 'smart-working-solutions',
                'sprinto': 'Sprinto', 'weekday': 'weekdayworks', 'ocrolus': 'ocrolusinc',
                'renaissance': 'renaissancelearning-nam', 'vgs': 'verygoodsecurity',
-               'missionwired': 'MissionWired',
+               'missionwired': 'MissionWired', 'logicgate': 'LogicGate',
                'schneidergeospatial': 'schneidergis', 'himsandhers': 'hims-and-hers',
                'two_dots': 'two-dots'}
 WORKDAY = {'synechron': ('synechron', 'SynechronCareers'), 'hotstar': ('jiostar', 'JioStar'), 'bofa': ('ghr', 'lateral-us'),
@@ -573,9 +573,9 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None, stop=Non
         # The same senior-title rule already governs eligibility in the pipeline.
         # Apply it before transfer to keep large enterprise snapshots bounded.
         from backend.pipeline_skeleton import SENIOR_TITLE_KEYWORDS
-        # Uscreen's official BambooHR board currently lists only manager roles.
-        # Preserve those real postings in the shared pool; matching can assess fit.
-        if key != 'uscreen':
+        # Some boards only publish senior roles. Preserve their real postings in
+        # the shared inventory; matching still applies the user's eligibility rules.
+        if key not in ('uscreen', 'clearer', 'raya', 'logicgate'):
             rows = [row for row in rows if not any(word in row['title'].lower() for word in SENIOR_TITLE_KEYWORDS)]
         if mode == 'snapshot' and len(rows) > 5000:
             raise ValueError('Eligible career snapshot exceeds the hosted job limit')

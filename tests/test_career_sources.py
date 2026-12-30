@@ -513,7 +513,7 @@ class CareerSourceTests(unittest.TestCase):
             'chainguard': ('greenhouse', 'chainguard'),
             'minio': ('greenhouse', 'minio'),
             'renaissance': ('greenhouse', 'renaissancelearning-nam'),
-            'logicgate': ('greenhouse', 'logicgate'),
+            'logicgate': ('ashby', 'LogicGate'),
             'faire': ('greenhouse', 'faire'),
             'cengage': ('workday', 'cengage'),
             'vgs': ('lever', 'verygoodsecurity'),
