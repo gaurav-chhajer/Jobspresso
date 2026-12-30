@@ -126,6 +126,7 @@ SOURCES = {
     'vgs': ('VGS (Very Good Security)', 'lever', 'https://api.lever.co'),
     'usergems': ('UserGems', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'abnormal': ('Abnormal AI', 'abnormal_careers', 'https://abnormal.ai'),
+    'hpe': ('Hewlett Packard Enterprise', 'phenom', 'https://careers.hpe.com'),
     'cloudbeds': ('Cloudbeds', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'missionwired': ('MissionWired', 'lever', 'https://api.lever.co'),
     'patreon': ('Patreon', 'ashby', 'https://api.ashbyhq.com'),
@@ -1539,8 +1540,8 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
                                  origin + '/job/' + quote(title, safe='') + '/' + str(item['id']) + '-en_US',
                                  version=[item.get('unifiedStandardStart'), item.get('unifiedStandardEnd')]))
         elif kind == 'phenom':
-            prefix = '/us/en' if key == 'circle' else '/in/en'
-            label = 'Circle' if key == 'circle' else 'IDFC'
+            prefix = '/us/en' if key in ('circle', 'hpe') else '/in/en'
+            label = SOURCES[key][0]
             text = feed.request(prefix + '/search-results', params=dict(**{'from': len(rows)}, s=1))
             match = re.search(r'phApp.ddo\s*=\s*', text)
             if match is None:
@@ -1725,8 +1726,8 @@ def prepare_job(job_row, deadline=None):
             location = result.get('location')
             employment = detail.get('employmentType')
         elif kind == 'phenom':
-            prefix = '/us/en' if key == 'circle' else '/in/en'
-            label = 'Circle' if key == 'circle' else 'IDFC'
+            prefix = '/us/en' if key in ('circle', 'hpe') else '/in/en'
+            label = SOURCES[key][0]
             text = feed.request(result['url'])
             match = re.search(r'phApp\.ddo\s*=\s*', text)
             if match is None:
