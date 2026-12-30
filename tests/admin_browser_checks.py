@@ -41,7 +41,7 @@ class AdminBrowserChecks(test_admin_integration.AdminIntegrationTests):
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     for width in (1440, 900, 390):
                         page.set_viewport_size({'width': width, 'height': 1000})
-                        page.goto('http://localhost/admin/area/companies?q=BrowserCo&p=2')
+                        page.goto('http://localhost/admin/area/companies?scope=other&q=BrowserCo&p=2')
                         page.locator('#boot').wait_for(state='hidden')
                         rows = page.locator('.co-row')
                         self.assertEqual(rows.count(), 17)
@@ -98,7 +98,7 @@ class AdminBrowserChecks(test_admin_integration.AdminIntegrationTests):
                             page.evaluate('(theme) => document.documentElement.dataset.theme=theme', theme)
                             self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), width)
                             page.locator('#co-controls').screenshot(path=str(output / f'{width}-{theme}.png'))
-                    page.goto('http://localhost/admin/area/companies?q=NoSuchCompany')
+                    page.goto('http://localhost/admin/area/companies?scope=other&q=NoSuchCompany')
                     self.assertEqual(page.locator('.co-row').count(), 0)
                     page.locator('#co-reset').click()
                     self.assertIn('No companies', page.locator('#co-status').inner_text())
@@ -106,7 +106,7 @@ class AdminBrowserChecks(test_admin_integration.AdminIntegrationTests):
                     try:
                         offline.route('**/*', serve)
                         plain = offline.new_page()
-                        plain.goto('http://localhost/admin/area/companies?q=BrowserCo')
+                        plain.goto('http://localhost/admin/area/companies?scope=other&q=BrowserCo')
                         with plain.expect_navigation(wait_until='domcontentloaded'):
                             plain.locator('[data-group="status"] [data-filter="inactive"]').click()
                         self.assertEqual(plain.locator('.co-row').count(), 7)

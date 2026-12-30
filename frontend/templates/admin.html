@@ -52,8 +52,12 @@
   </details>
   {% endif %}
 {% elif admin_page=='companies' %}
-{# ---- classify every company once so the page can group, count and filter it ---- #}
 {% set ns = company_counts %}
+<nav class="actions spaced" aria-label="Company lists">
+  {% for scope, label in [('roster', 'Scheduled companies'), ('other', 'Other companies')] %}
+  <a class="btn {{ 'p' if company_filters.scope == scope else 'ghost' }}" href="{{ url_for('admin.page', page='companies', scope=scope, q=admin_query or none) }}"{% if company_filters.scope == scope %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
 
 {# 1. Pipeline status: two worker signals on one line, long explanation tucked away #}
 <section class="co-health" aria-label="Worker health">
@@ -72,7 +76,7 @@
   <button class="btn" type="button" data-open-dialog="company-new">+ Add company</button>
   <div class="co-filter-panel">
     <div class="co-filter-heading"><b>Filter companies</b><button type="submit" name="reset" value="1" class="btn ghost sbtn" id="co-reset">Reset filters</button></div>
-    <p class="sub">Combine filters across all companies. Counts cover all search results.</p>
+    <p class="sub">Counts cover all search results in this list.</p>
     <fieldset class="co-filters" data-group="status"><legend>Status</legend>
       <button type="submit" name="status" value="all" class="co-chip" data-filter="all" aria-pressed="{{ 'true' if company_filters.status == 'all' else 'false' }}">All <b>{{ ns.total }}</b></button>
       <button type="submit" name="status" value="active" class="co-chip" data-filter="active" aria-pressed="{{ 'true' if company_filters.status == 'active' else 'false' }}">Active <b>{{ ns.active }}</b></button>

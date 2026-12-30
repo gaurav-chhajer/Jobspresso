@@ -135,6 +135,11 @@ def register_routes(app, connection, context, now, database, uploads):
     def destination(page):
         return redirect(url_for('admin.page', page=page))
 
+    def company_destination(board_slug):
+        from backend.ats_board_catalog import ROSTER_SOURCES
+        scope = 'roster' if board_slug.rstrip('/') in ROSTER_SOURCES else 'other'
+        return redirect(url_for('admin.page', page='companies', scope=scope))
+
     def mcp_page(token=None):
         active = connection().execute(
             "SELECT 1 FROM admin_mcp_tokens WHERE user_id=? AND session_version=?",
@@ -284,6 +289,7 @@ def register_routes(app, connection, context, now, database, uploads):
         elif page == 'companies':
             data['board_catalog_total'] = conn.execute('SELECT COUNT(*) FROM ats_board_catalog').fetchone()[0]
             choices = {
+                'scope': ('roster', 'other'),
                 'status': ('all', 'active', 'inactive'),
                 'health': ('all', 'attention', 'bad', 'warn', 'run', 'ok', 'off'),
                 'source': ('all', 'direct', 'discovery'),
@@ -314,7 +320,7 @@ def register_routes(app, connection, context, now, database, uploads):
                     CASE WHEN c.career_source IN ({placeholders}) THEN 1 ELSE 0 END unavailable
                 FROM companies c LEFT JOIN worker_health h ON h.worker='fetch' AND h.company_id=c.id
                 LEFT JOIN ats_board_ingestion i ON i.board_id=c.catalog_board_id
-                WHERE c.name LIKE ? ESCAPE '\\'
+                WHERE roster_member(c.board_slug)=? AND c.name LIKE ? ESCAPE '\\'
             ), classified AS (
                 SELECT *, CASE
                     WHEN active=0 OR discovery_only=1 THEN 'off'
@@ -328,7 +334,7 @@ def register_routes(app, connection, context, now, database, uploads):
                     ELSE 'ok' END health
                 FROM company_states
             ) '''
-            parameters = (*unavailable, store.like_pattern(query),
+            parameters = (*unavailable, int(selected['scope'] == 'roster'), store.like_pattern(query),
                           (stamp - timedelta(minutes=15)).isoformat(), (stamp - timedelta(hours=1)).isoformat())
             data['company_counts'] = dict(conn.execute(classified + '''SELECT COUNT(*) total,
                 COALESCE(SUM(active=1),0) active, COALESCE(SUM(active=0),0) inactive,
@@ -615,11 +621,11 @@ def register_routes(app, connection, context, now, database, uploads):
 
     @routes.post('/admin/companies/save')
     def company_save():
+        slug=request.form.get('board_slug','').strip()
         try:
             cid=store.integer(request.form.get('company_id','0'),0,2147483647)
             name=request.form.get('name','').strip()
             ats=request.form.get('ats_type','')
-            slug=request.form.get('board_slug','').strip()
             source=request.form.get('career_source','') or None
             active=int(request.form.get('active')=='on')
             discovery=int(request.form.get('discovery_only')=='on')
@@ -663,7 +669,7 @@ def register_routes(app, connection, context, now, database, uploads):
             flash('That board already exists or its source configuration is invalid.')
         else:
             flash('Company saved. No external fetch was performed.')
-        return destination('companies')
+        return company_destination(slug)
 
     @routes.post('/admin/companies/<int:company_id>/check')
     def company_check(company_id):
@@ -703,7 +709,7 @@ def register_routes(app, connection, context, now, database, uploads):
         with conn:
             audit(conn,g.user['id'],'check_board','company',company_id,now(),result)
         flash(message)
-        return destination('companies')
+        return company_destination(company['board_slug'])
 
     @routes.post('/admin/invites/action')
     def invitation_action():

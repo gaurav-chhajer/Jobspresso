@@ -134,40 +134,57 @@ class AdminIntegrationTests(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
 
+    def test_companies_default_to_refresh_roster_and_keep_other_companies_accessible(self):
+        self.conn.executemany(
+            "INSERT INTO companies(name,ats_type,board_slug) VALUES(?,'ashby',?)",
+            [('ScopeCo Scheduled', 'https://jobs.ashbyhq.com/astra/'),
+             ('ScopeCo Other', 'scopeco-other')],
+        )
+        self.conn.commit()
+        scheduled = self.client.get('/admin/area/companies?q=ScopeCo')
+        self.assertIn(b'Showing 1 of 1 companies', scheduled.data)
+        self.assertIn(b'ScopeCo Scheduled', scheduled.data)
+        self.assertNotIn(b'ScopeCo Other', scheduled.data)
+        other = self.client.get('/admin/area/companies?scope=other&q=ScopeCo&reset=1')
+        self.assertIn(b'Showing 1 of 1 companies', other.data)
+        self.assertIn(b'ScopeCo Other', other.data)
+        self.assertNotIn(b'ScopeCo Scheduled', other.data)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM companies WHERE name LIKE 'ScopeCo%'").fetchone()[0], 2)
+
     def test_company_filters_run_before_pagination_and_preserve_totals(self):
         self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active) VALUES(?,'lever',?,?)",
                               [('PageCo %03d' % i, 'pageco-%d' % i, int(i < 40)) for i in range(47)])
         self.conn.commit()
-        first = self.client.get('/admin/area/companies?q=PageCo')
+        first = self.client.get('/admin/area/companies?scope=other&q=PageCo')
         self.assertIn(b'Showing 30 of 47 companies', first.data)
-        inactive = self.client.get('/admin/area/companies?q=PageCo&status=inactive')
+        inactive = self.client.get('/admin/area/companies?scope=other&q=PageCo&status=inactive')
         self.assertEqual(inactive.status_code, 200)
         self.assertEqual(inactive.data.count(b'class="co-row"'), 7)
         self.assertIn(b'Showing 7 of 7 companies', inactive.data)
         self.assertIn(b'PageCo 046', inactive.data)
         self.assertNotIn(b'PageCo 000', inactive.data)
-        combined = self.client.get('/admin/area/companies?q=PageCo&status=inactive&health=attention')
+        combined = self.client.get('/admin/area/companies?scope=other&q=PageCo&status=inactive&health=attention')
         self.assertEqual(combined.data.count(b'class="co-row"'), 0)
-        active = self.client.get('/admin/area/companies?q=PageCo&status=active&source=direct&health=warn&sort=name')
+        active = self.client.get('/admin/area/companies?scope=other&q=PageCo&status=active&source=direct&health=warn&sort=name')
         self.assertIn(b'Showing 30 of 40 companies', active.data)
         self.assertIn(b'status=active', active.data)
-        second = self.client.get('/admin/area/companies?q=PageCo&status=active&source=direct&health=warn&sort=name&p=2')
+        second = self.client.get('/admin/area/companies?scope=other&q=PageCo&status=active&source=direct&health=warn&sort=name&p=2')
         self.assertEqual(second.data.count(b'class="co-row"'), 10)
         self.assertIn(b'PageCo 039', second.data)
         self.assertNotIn(b'PageCo 000', second.data)
-        clamped = self.client.get('/admin/area/companies?q=PageCo&status=inactive&p=999')
+        clamped = self.client.get('/admin/area/companies?scope=other&q=PageCo&status=inactive&p=999')
         self.assertEqual(clamped.data.count(b'class="co-row"'), 7)
-        for field in ('status', 'health', 'source', 'sort'):
+        for field in ('scope', 'status', 'health', 'source', 'sort'):
             self.assertEqual(self.client.get('/admin/area/companies?' + field + '=invalid').status_code, 400)
 
-        reset = self.client.get('/admin/area/companies?q=PageCo&status=inactive&reset=1&p=2')
+        reset = self.client.get('/admin/area/companies?scope=other&q=PageCo&status=inactive&reset=1&p=2')
         self.assertIn(b'Showing 30 of 47 companies', reset.data)
         last_id = self.conn.execute("SELECT id FROM companies WHERE name='PageCo 046'").fetchone()[0]
         self.conn.execute('INSERT INTO company_subscriptions VALUES(1,?,?)', (last_id, NOW.isoformat()))
         self.conn.execute('UPDATE jobs SET company_id=?', (last_id,))
         self.conn.commit()
         for order in ('jobs', 'subscribers'):
-            response = self.client.get('/admin/area/companies?q=PageCo&sort=' + order)
+            response = self.client.get('/admin/area/companies?scope=other&q=PageCo&sort=' + order)
             self.assertLess(response.data.index(b'PageCo 046'), response.data.index(b'PageCo 000'))
 
     def test_catalog_filters_use_daily_source_proof_and_preserve_failure_visibility(self):
@@ -177,11 +194,11 @@ class AdminIntegrationTests(unittest.TestCase):
         stamp=(NOW-timedelta(hours=24)).isoformat()
         self.conn.execute("INSERT INTO ats_board_ingestion(board_id,state,fetched_at,updated_at,last_success_at) VALUES(?,'verified',?,?,?)",(board,stamp,stamp,stamp))
         self.conn.commit()
-        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=ok')
+        page=self.client.get('/admin/area/companies?scope=other&q=Daily+Catalog&health=ok')
         self.assertIn(b'Showing 1 of 1 companies',page.data)
         self.conn.execute("UPDATE ats_board_ingestion SET state='failed',error_code='network_error' WHERE board_id=?",(board,))
         self.conn.commit()
-        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=bad')
+        page=self.client.get('/admin/area/companies?scope=other&q=Daily+Catalog&health=bad')
         self.assertIn(b'Showing 1 of 1 companies',page.data)
         self.conn.execute("UPDATE companies SET board_slug=? WHERE id=?",('https://jobs.ashbyhq.com/astra',company))
         self.conn.execute("UPDATE ats_board_ingestion SET state='verified',error_code='',fetched_at=? WHERE board_id=?",((NOW-timedelta(minutes=61)).isoformat(),board))
@@ -190,7 +207,7 @@ class AdminIntegrationTests(unittest.TestCase):
         self.conn.execute("UPDATE companies SET board_slug=? WHERE id=?",('https://jobs.ashbyhq.com/daily-catalog',company))
         self.conn.execute("UPDATE ats_board_ingestion SET state='verified',error_code='',fetched_at=? WHERE board_id=?",((NOW-timedelta(hours=49)).isoformat(),board))
         self.conn.commit()
-        page=self.client.get('/admin/area/companies?q=Daily+Catalog&health=bad')
+        page=self.client.get('/admin/area/companies?scope=other&q=Daily+Catalog&health=bad')
         self.assertIn(b'Showing 1 of 1 companies',page.data)
 
     def test_company_health_filters_cover_the_full_catalog(self):
@@ -207,11 +224,11 @@ class AdminIntegrationTests(unittest.TestCase):
                               (company_id, state, updated.isoformat(), error))
         self.conn.commit()
         for health, count in (('bad', 4), ('warn', 2), ('run', 1), ('ok', 41), ('off', 2), ('attention', 6)):
-            response = self.client.get('/admin/area/companies?q=HealthCo&health=' + health)
+            response = self.client.get('/admin/area/companies?scope=other&q=HealthCo&health=' + health)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data.count(b'class="co-row"'), min(30, count))
             self.assertIn(('Showing %d of %d companies' % (min(30, count), count)).encode(), response.data)
-        response = self.client.get('/admin/area/companies?q=HealthCo&status=inactive&health=off&source=direct')
+        response = self.client.get('/admin/area/companies?scope=other&q=HealthCo&status=inactive&health=off&source=direct')
         self.assertEqual(response.data.count(b'class="co-row"'), 1)
         self.assertIn(b'HealthCo 047', response.data)
 
@@ -221,17 +238,17 @@ class AdminIntegrationTests(unittest.TestCase):
                                for i in range(65)])
         self.conn.commit()
         for page in (1, 2, 3):
-            response = self.client.get('/admin/area/companies?q=CountCo&p=' + str(page))
+            response = self.client.get('/admin/area/companies?scope=other&q=CountCo&p=' + str(page))
             self.assertEqual(response.status_code, 200)
             for key, count in (('all', 65), ('attention', 22), ('active', 33), ('inactive', 32), ('discovery', 22)):
                 self.assertRegex(response.data, ('data-filter="%s"[^>]*>[^<]*<b>%d</b>' % (key, count)).encode())
-        empty = self.client.get('/admin/area/companies?q=NoSuchCompany')
+        empty = self.client.get('/admin/area/companies?scope=other&q=NoSuchCompany')
         self.assertIn(b'data-total="0"', empty.data)
 
     def test_discovery_companies_are_not_failed_direct_feeds_or_checkable_boards(self):
         company_id = self.conn.execute("INSERT INTO companies(name,ats_type,board_slug,active,discovery_only) VALUES('DiscoverySourceOnly','greenhouse','yc-employer-example',1,1)").lastrowid
         self.conn.commit()
-        response = self.client.get('/admin/area/companies?q=DiscoverySourceOnly')
+        response = self.client.get('/admin/area/companies?scope=other&q=DiscoverySourceOnly')
         self.assertEqual(response.status_code, 200)
         self.assertRegex(response.data, b'data-filter="attention"[^>]*>[^<]*<b>0</b>')
         self.assertIn(b'data-attention="0"', response.data)
