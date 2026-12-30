@@ -2017,6 +2017,15 @@ input board is present before committing. All eight supplied platforms are
 supported for registration, including EU board URLs and Workday tenant roots.
 Live listing/detail verification and adapter activation remain separate steps.
 
+Queued deterministic scoring first requests up to three candidates for accounts
+without a current active match. A second pass handles up to 16 candidates per
+account. The authenticated `score-batch` route checks each result against the
+latest resume, job and preferences. Oversized batches split before upload.
+This path uses stored role profiles, locally evidenced suggestions for missing
+profiles, the installed CPU model and previously reviewed terms. It makes no
+Gemini or Groq requests. Independent provider, discovery and email workflows
+are outside this scoring path.
+
 The deterministic worker checks the authenticated `/internal/worker/scoring-contract`
 before loading its scoring model. Scorer, weights, evidence, parser and taxonomy
 versions must match the deployed server. A mismatch leaves jobs queued, reports
@@ -2064,15 +2073,31 @@ extends ATS storage to all eight imported platforms. Migration
 `071_apollo_official_ashby.sql` moves Apollo.io to its current official Ashby board
 while retaining subscriptions and posting history.
 
-The queued worker runs independent legacy-fetch, catalog and scoring loops. Both
-source loops share four download slots; hosted writes remain serial. Catalog work
+The queued worker runs independent direct-feed, catalog and scoring loops.
+Catalog listings use 16 threads and detail preparation uses four. Both loops
+share 20 download slots with additional provider limits. Hosted writes stay
+serial. The worker batches up to 16 activations or reports per request to
+`catalog-batch`. Deploy the hosted routes before restarting the worker.
+Catalog work
 is paginated and journaled in `data/catalog_recovery.db`. A restart resumes exact
 pending transfers and reconciles uncertain acknowledgements before uploading again.
 Complete listing inventories are checked before missing postings can be retired;
 source failures never mean an empty successful board. Root-only Workday URLs need
 an officially confirmed site before activation.
 
-Catalog boards target a daily refresh, becoming stale after 48 hours. Existing
+Scheduled catalog reads target the URLs in `scripts/refresh_roster.csv` every
+30 minutes. The worker also drains outstanding transfers outside that roster.
+Migration 085 adds five Lever boards to populated catalogs without replacing
+existing records. For a new catalog, include `scripts/refresh_lever_boards.csv`
+in the inventory imports after loading the main catalog.
+YC employer pages use the direct YC feed. The local journal records hashes of
+acknowledged eligible jobs. Remote descriptions with the same listing version
+are reused for up to 24 hours. Missing details are retried without retiring
+jobs or discarding valid sibling postings. Workday rows with no usable title
+or application path cannot be scored and prevent retirement for that scan.
+A changed profile, changed job or missing active
+hosted ID requires another upload. Catalog health marks roster sources stale
+after one hour and other catalog records after 48 hours. Existing
 feeds retain a 30-minute target and one-hour stale threshold. Settings searches
 the full active company catalog, preserving selected companies across result pages.
 Only jobs eligible for current verified role profiles and account filters are

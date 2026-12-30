@@ -367,6 +367,22 @@ class MajorCompanySourceTests(unittest.TestCase):
         self.assertEqual(request.call_args_list[0].args[0], '/jobsearch/sitemap.xml')
         self.assertEqual(jobs[0]['external_id'], '123')
         self.assertEqual(jobs[0]['location'], 'Remote; London, UK')
+        coverage={}
+        other=url.replace('/123/','/456/')
+        two=sitemap.replace('</urlset>','<url><loc>'+other+'</loc></url></urlset>')
+        def response(path):
+            if path=='/jobsearch/sitemap.xml':
+                return two
+            return detail(posting,canonical=other) if path==other else '<html>Job not found</html>'
+        with patch.object(sources.Feed,'request',side_effect=response):
+            remaining=sources.fetch('meta',coverage=coverage)
+        self.assertEqual([row['external_id'] for row in remaining],['456'])
+        with patch.object(sources.time, 'monotonic', return_value=10), \
+                patch.object(sources.Feed, 'request', side_effect=response) as read:
+            with self.assertRaisesRegex(ValueError, 'No valid Meta job observations'):
+                sources.fetch('meta', deadline=10.5, coverage={})
+            read.assert_called_once_with('/jobsearch/sitemap.xml')
+        self.assertFalse(coverage['complete'])
         raw = jobs[0]['raw_json']
         self.assertIn('RESPONSIBILITY TAIL', raw['descriptionHtml'])
         self.assertIn('QUALIFICATION TAIL', raw['descriptionHtml'])

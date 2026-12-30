@@ -11,6 +11,7 @@ from backend import ats_board_catalog, pipeline_skeleton as pipeline, role_title
 from scripts import run_pipeline
 
 PAGE_SIZE = 100
+BOARD_BATCH_SIZE = 16
 MAX_PROFILES = 1000
 # Leave room for all-board metadata, indexes, backup and SQLite journals within
 # the measured 512 MiB account quota. Pending payloads remain durable locally.
@@ -73,14 +74,16 @@ def register_routes(routes, connection, database):
     def boards():
         after=store.integer(request.args.get('after','0'),0,2147483647)
         conn=connection()
+        roster=store.integer(request.args.get('roster','0'),0,1)
+        sources=json.dumps(sorted(ats_board_catalog.ROSTER_SOURCES)) if roster else '[]'
         rows=conn.execute('''SELECT a.*,c.active AS company_active,c.discovery_only AS company_discovery,c.catalog_board_id AS managed_id,
             h.state AS health_state,h.updated_at AS health_updated,h.error_code AS health_error,
             r.saved AS receipt_saved,r.saved_at AS receipt_at
             FROM ats_board_catalog a LEFT JOIN companies c ON c.id=a.company_id
             LEFT JOIN worker_health h ON h.company_id=c.id AND h.worker='fetch'
             LEFT JOIN feed_transfer_receipts r ON r.company_id=c.id
-            WHERE a.id>? ORDER BY a.id LIMIT ?''',
-                          (after,PAGE_SIZE)).fetchall()
+            WHERE a.id>? AND (?=0 OR rtrim(a.url,'/') IN (SELECT value FROM json_each(?)))
+            ORDER BY a.id LIMIT ?''',(after,roster,sources,PAGE_SIZE)).fetchall()
         result=[]
         for row in rows:
             value=dict(row)
@@ -96,7 +99,8 @@ def register_routes(routes, connection, database):
             result.append(value)
         payload=dict(boards=result,next=rows[-1]['id'] if len(rows)==PAGE_SIZE else None)
         if after==0:
-            payload['total']=conn.execute('SELECT count(*) FROM ats_board_catalog').fetchone()[0]
+            payload['total']=conn.execute("""SELECT count(*) FROM ats_board_catalog
+                WHERE ?=0 OR rtrim(url,'/') IN (SELECT value FROM json_each(?))""",(roster,sources)).fetchone()[0]
         return payload
 
     @routes.get('/catalog-profiles')
@@ -125,7 +129,9 @@ def register_routes(routes, connection, database):
 
     @routes.post('/catalog-activate')
     def activate():
-        data=body()
+        return activate_one(body())
+
+    def activate_one(data):
         board_id=positive_id(data.get('board_id'))
         count=data.get('listing_count')
         if type(count) is not int or not 0<=count<=MAX_LISTINGS:
@@ -157,7 +163,9 @@ def register_routes(routes, connection, database):
 
     @routes.post('/catalog-report')
     def report():
-        data=body()
+        return report_one(body())
+
+    def report_one(data):
         board_id=positive_id(data.get('board_id'))
         state=data.get('state')
         if state not in ('verified','failed','unavailable','configuration_required') or data.get('error_code') not in ERROR_CODES:
@@ -201,10 +209,48 @@ def register_routes(routes, connection, database):
                 (board_id,state,fetched,now.isoformat(),fetched if state=='verified' else None,*counts,data['error_code'],profile,inventory))
         return {'saved':True}
 
+    @routes.post('/catalog-batch')
+    def batch():
+        data = body()
+        operation = data.get('operation')
+        items = data.get('items')
+        if (operation not in ('activate', 'report') or not isinstance(items, list)
+                or not 1 <= len(items) <= BOARD_BATCH_SIZE):
+            raise ValueError('Invalid catalog batch')
+        results = []
+        for item in items:
+            # Each board retains the same transaction and input fences as a single call.
+            try:
+                if not isinstance(item, dict):
+                    raise ValueError('Invalid board item')
+                result = activate_one(item) if operation == 'activate' else report_one(item)
+            except ValueError:
+                results.append(dict(status=400))
+                continue
+            if isinstance(result, tuple):
+                results.append(dict(status=result[1]))
+                continue
+            if operation == 'activate' and not result['disabled'] and not result['managed_by_legacy']:
+                page = open_page(item['board_id'], 0)
+                if isinstance(page, dict):
+                    result['active_ids'] = [job['external_id'] for job in page['jobs']]
+            if operation == 'report':
+                page = open_page(item['board_id'], 0)
+                if isinstance(page, tuple):
+                    results.append(dict(status=page[1]))
+                    continue
+                if len(page['jobs']) <= 25:
+                    result['page'] = page
+            results.append(dict(status=200, board_id=item['board_id'], result=result))
+        return dict(results=results)
+
     @routes.get('/catalog-open-jobs')
     def open_jobs():
         board_id=store.integer(request.args.get('board_id',''),1,2147483647)
         after=store.integer(request.args.get('after','0'),0,2147483647)
+        return open_page(board_id, after)
+
+    def open_page(board_id, after):
         conn=connection()
         board=conn.execute('SELECT a.company_id,c.catalog_board_id FROM ats_board_catalog a LEFT JOIN companies c ON c.id=a.company_id WHERE a.id=?',(board_id,)).fetchone()
         if board is None or board['catalog_board_id']!=board_id:

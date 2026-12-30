@@ -249,8 +249,9 @@ def _catalog_loop(client,stop,slots):
         started=time.monotonic()
         worker.report_health(client,'catalog','running')
         try:
-            counts=catalog_recovery.run_round(client,started+worker.MATCHING_SECONDS,stop,slots=slots)
-            worker.report_health(client,'catalog','idle',job_count=counts.get('saved',0))
+            counts=catalog_recovery.run_round(client,started+worker.MATCHING_SECONDS,stop,
+                                              slots=slots,roster_only=True)
+            worker.report_health(client,'catalog','idle',job_count=counts.get('fresh_roster_catalog',0))
         except (requests.RequestException,RuntimeError,ValueError,KeyError,TypeError,OSError,sqlite3.Error) as error:
             worker.report_health(client,'catalog','failed',error_code='worker_error')
             logger.error('Catalog recovery deferred: error=%s; durable work retained',type(error).__name__)
@@ -271,7 +272,8 @@ def run_queued(provider="groq"):
     """Independent source/catalog/scoring loops share bounded downloads and serial writes."""
     stop, ready = threading.Event(), threading.Event()
     writes = threading.Lock()
-    slots=threading.BoundedSemaphore(worker.MAX_FETCH_WORKERS)
+    from scripts import catalog_recovery
+    slots=threading.BoundedSemaphore(catalog_recovery.CATALOG_WORKERS + worker.MAX_FETCH_WORKERS)
     statuses = [0, 0, 0]  # Each slot has one writer; the owner reads only after joining.
 
     def run(index):

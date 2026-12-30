@@ -19,6 +19,16 @@ def profile():
 
 
 class TitleTests(unittest.TestCase):
+    def test_local_worker_requires_evidence_and_never_contacts_a_provider(self):
+        pool=runner.DeterministicScoringPool(MagicMock(),0,scorer=object())
+        pool.local_only=True
+        with patch('requests.sessions.Session.request',side_effect=AssertionError('Unexpected provider')):
+            profile=pool.suggest_titles({'resume_text':'Python and Django\nReact and pytest\nData pipelines with Airflow'})
+            self.assertEqual(profile['status'],'ready')
+            self.assertEqual(len(profile['families']),5)
+            self.assertEqual(profile['families'][-1]['resume_line_ids'],[3])
+            self.assertEqual(pool.suggest_titles({'resume_text':'Python'})['status'],'insufficient_evidence')
+
     def test_gemini_suggestions_validate_profile_and_send_redacted_text(self):
         expected = profile()
         response = MagicMock()

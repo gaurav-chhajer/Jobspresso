@@ -856,7 +856,7 @@ def score_job_for_user(user_row, job_row, company_name, *, api_key=None, respons
                 evidence_format="source-line-ids-v1")
 
 
-def score_job_deterministic(user_row, job_row, company_name, scorer):
+def score_job_deterministic(user_row, job_row, company_name, scorer, *, local_only=False):
     """Score locally and adapt the result to the existing score-row contract."""
     if not user_row["resume_text"].strip():
         raise ValueError("Save a nonempty resume before scoring jobs")
@@ -888,7 +888,8 @@ def score_job_deterministic(user_row, job_row, company_name, scorer):
         # The current rubric uses duty evidence instead of section similarity.
         cached = groq_requirement_assessor.score_with_review(
             conn, resume_text, description, 0.0, job_title=job["title"],
-            as_of_date=as_of, fuzzy_skill_pairs=fuzzy_pairs, primary_key=GROQ_API_KEY)
+            as_of_date=as_of, fuzzy_skill_pairs=fuzzy_pairs, primary_key=GROQ_API_KEY,
+            **({'local_only':True} if local_only else {}))
         cached["explanation"] = _deterministic_explanation(cached)
         deterministic_store.note_unmatched(
             conn, deterministic_scoring.extraction.unknown_skill_candidates(description))

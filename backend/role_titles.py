@@ -117,6 +117,42 @@ def validate(value, resume):
     return value
 
 
+def local_profile(user):
+    """Build a profile from explicit resume evidence without a model request."""
+    resume=user['resume_text']
+    groups=(
+        (KNOWN_ALIAS_GROUPS[0], ('python','java','typescript','javascript','c++','golang')),
+        (KNOWN_ALIAS_GROUPS[1], ('flask','django','fastapi','spring boot','node.js')),
+        (KNOWN_ALIAS_GROUPS[2], ('react','angular','vue','html','css')),
+        (KNOWN_ALIAS_GROUPS[3], ('full stack','full-stack')),
+        (KNOWN_ALIAS_GROUPS[4], ('pytest','selenium','automated testing','test automation')),
+        (('Data Analyst','BI Analyst','Business Intelligence Analyst'),('power bi','tableau','data analysis','pandas')),
+        (('Data Engineer','ETL Developer'),('airflow','etl','data pipelines','spark')),
+        (('Machine Learning Engineer','ML Engineer'),('machine learning','pytorch','tensorflow')),
+        (('Data Scientist','Applied Scientist'),('data science','statistical modeling','scikit-learn')),
+        (('DevOps Engineer','Site Reliability Engineer'),('kubernetes','terraform','ci/cd')),
+        (('Cloud Engineer','Cloud Developer'),('aws','azure','google cloud')),
+        (('Product Designer','UX Designer','UI Designer'),('figma','user experience','wireframing')),
+        (('Business Analyst','Business Systems Analyst'),('requirements gathering','business analysis')),
+        (('Financial Analyst','Finance Analyst'),('financial modeling','financial analysis')),
+        (('Marketing Analyst','Digital Marketing Analyst'),('google analytics','marketing analytics')),
+    )
+    families=[]
+    lines=resume.splitlines()
+    for aliases,terms in groups:
+        pattern=re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape,aliases+terms))+r')(?!\w)',re.I)
+        evidence=[i for i,line in enumerate(lines,1) if pattern.search(line)]
+        if evidence:
+            families.append(dict(family=aliases[0],aliases=list(aliases),resume_line_ids=evidence[:5],
+                                 reason='Matched a role title or skill in your resume.'))
+    if len(families)<MIN_FAMILIES:
+        return validate(dict(status='insufficient_evidence',families=[],
+                             reason='Local matching uses your saved role preferences.'),resume)
+    families.sort(key=lambda entry:-len(entry['resume_line_ids']))
+    return validate(dict(status='ready',families=families[:MAX_FAMILIES],
+                         reason='Based on role titles and skills in your resume.'),resume)
+
+
 def generate(user, *, api_key=None, response_observer=None):
     """One bounded Groq request; the worker owns key selection and error handling."""
     resume = user["resume_text"]

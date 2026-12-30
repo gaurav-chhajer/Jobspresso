@@ -26,12 +26,12 @@ def employer(raw):
     return name.strip(), path.rsplit('/', 1)[1]
 
 
-def company_listings(feed, rows, slug):
+def company_listings(feed, rows, slug, *, registered_name=None):
     """Read one employer's public board, retaining additive ingestion semantics."""
     path = '/companies/' + slug
     page = properties(feed.request(path + '/jobs'))
     company = page.get('company')
-    name = sources.SOURCES[feed.key][0]
+    name = sources.SOURCES[feed.key][0] if registered_name is None else registered_name
     if (not isinstance(company, dict) or company.get('slug') != slug or
             company.get('name') != name or page.get('companyUrl') != feed.origin + path):
         raise ValueError('YC company identity does not match the registered employer')

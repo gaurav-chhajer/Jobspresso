@@ -10,6 +10,19 @@ from urllib.parse import urlsplit, urlunsplit
 
 MAX_CSV_BYTES = 8 * 1024 * 1024
 MAX_CSV_ROWS = 50000
+ROSTER_PATH = Path(__file__).resolve().parents[1] / 'scripts' / 'refresh_roster.csv'
+
+
+def roster_sources():
+    with ROSTER_PATH.open(encoding='utf-8', newline='') as stream:
+        rows = list(csv.DictReader(stream,strict=True))
+    sources = {row['source'].rstrip('/') for row in rows}
+    if len(rows)!=2000 or len(sources)!=2000 or '' in sources:
+        raise ValueError('Invalid refresh roster')
+    return frozenset(sources)
+
+
+ROSTER_SOURCES = roster_sources()
 FIELDS = {'platform', 'company', 'url', 'live', 'job_count'}
 HOSTS = {'ashby': 'jobs.ashbyhq.com', 'greenhouse': 'boards.greenhouse.io',
          'lever': 'jobs.lever.co', 'smartrecruiters': 'jobs.smartrecruiters.com',

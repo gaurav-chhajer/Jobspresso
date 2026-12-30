@@ -227,9 +227,6 @@ class StartupWorkerTests(unittest.TestCase):
 
 class QueuedWorkerTests(unittest.TestCase):
     def setUp(self):
-        catalog=patch.object(watch_hosted_jobs,'_catalog_supervisor',return_value=0)
-        catalog.start()
-        self.addCleanup(catalog.stop)
         telemetry = patch.object(runner, 'report_health')
         telemetry.start()
         self.addCleanup(telemetry.stop)
@@ -268,7 +265,7 @@ class QueuedWorkerTests(unittest.TestCase):
     def test_real_loops_fetch_again_while_scoring_is_still_busy(self):
         scoring_started, second_fetch, emailed = threading.Event(), threading.Event(), threading.Event()
         count = []
-        sessions = [MagicMock(), MagicMock()]
+        sessions = [MagicMock() for _ in range(3)]
         shared_stop = []
 
         def fetch(client, deadline, stop, *, slots):
@@ -297,6 +294,7 @@ class QueuedWorkerTests(unittest.TestCase):
                 patch.object(watch_hosted_jobs, 'FETCH_RECOVERY_POLL_SECONDS', 0), \
                 patch.object(runner, 'HostedClient', side_effect=sessions), \
                 patch.object(watch_hosted_jobs.fetch_recovery, 'run_round', side_effect=fetch), \
+                patch('scripts.catalog_recovery.run_round', return_value={}), \
                 patch.object(runner, 'score_pending', side_effect=score), \
                 patch.object(runner, 'send_emails', side_effect=email):
             self.assertEqual(watch_hosted_jobs.run_queued(), 0)
@@ -307,7 +305,7 @@ class QueuedWorkerTests(unittest.TestCase):
 
     def test_deterministic_scoring_saves_queued_job_before_fetch_finishes(self):
         snapshot_saved, score_saved = threading.Event(), threading.Event()
-        clients = [MagicMock(), MagicMock()]
+        clients = [MagicMock() for _ in range(3)]
         from backend.deterministic_scoring import worker_contract
         for client in clients:
             client.call.side_effect = lambda route, data=None: (
@@ -524,7 +522,7 @@ class QueuedWorkerTests(unittest.TestCase):
         client.close()
 
     def test_loop_exception_is_observed_and_other_loop_still_runs(self):
-        sessions = [MagicMock(), MagicMock()]
+        sessions = [MagicMock() for _ in range(3)]
         def finish_scoring(client, stop, ready, email_state, quota):
             # The supervisor owns repeated batches until explicitly stopped.
             stop.set()
@@ -533,6 +531,7 @@ class QueuedWorkerTests(unittest.TestCase):
         with patch.object(watch_hosted_jobs, 'exclusive_cycle'), \
                 patch.object(runner, 'HostedClient', side_effect=sessions), \
                 patch.object(watch_hosted_jobs, '_fetch_loop', side_effect=ValueError('private')) as fetch, \
+                patch('scripts.catalog_recovery.run_round', return_value={}), \
                 patch.object(watch_hosted_jobs, '_score_loop', side_effect=finish_scoring) as score, \
                 self.assertLogs(watch_hosted_jobs.logger) as logs:
             self.assertEqual(watch_hosted_jobs.run_queued(), 1)

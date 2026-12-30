@@ -2,7 +2,9 @@
 
 from contextlib import ExitStack, closing
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+import csv
 import hashlib
+import re
 import json
 import logging
 from pathlib import Path
@@ -81,13 +83,46 @@ def receipt(client, company_id):
     return result
 
 
+def yc_roster_jobs(deadline, stop, coverage):
+    from backend.yc_career_source import company_listings
+    with Path(__file__).with_name('refresh_roster.csv').open(encoding='utf-8', newline='') as stream:
+        employers = [(row['company'], row['source'].split('/')[-2]) for row in csv.DictReader(stream)
+                     if re.fullmatch(r'https://www\.ycombinator\.com/companies/[a-zA-Z0-9-]{1,200}/jobs',
+                                     row['source'])]
+    if not employers:
+        raise ValueError('Missing YC roster')
+    jobs = []
+    successful = 0
+    with closing(career_sources.Feed('yc', deadline, stop=stop)) as feed:
+        for name, slug in employers:
+            feed.check_stopped()
+            if time.monotonic() >= deadline:
+                break
+            try:
+                rows = company_listings(feed, [], slug, registered_name=name)
+            except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+                logger.warning('YC board deferred: slug=%s error=%s', slug, type(error).__name__)
+                continue
+            if len(jobs) + len(rows) > career_sources.MAX_LISTINGS:
+                raise ValueError('YC roster listing limit exceeded')
+            jobs.extend(rows)
+            successful += 1
+    if not successful:
+        raise ValueError('No YC employer board verified')
+    coverage['complete'] = successful == len(employers)
+    logger.info('YC roster verified: %d/%d', successful, len(employers))
+    return jobs
+
+
 def prepare(company, deadline, stop):
     """Download on a source-owned session; never access hosted or SQLite state."""
     if stop.is_set() or time.monotonic() >= deadline - 120:
         raise RuntimeError('Feed preparation stopped before downloading')
     source = company.get('career_source')
     coverage = {'complete': True}
-    if source in ADDITIVE_RECONCILIATION_SOURCES:
+    if source == 'yc':
+        jobs = yc_roster_jobs(deadline - 120, stop, coverage)
+    elif source in ADDITIVE_RECONCILIATION_SOURCES:
         jobs = career_sources.fetch(source, deadline - 120, coverage=coverage, stop=stop)
     else:
         jobs = (career_sources.fetch(source, deadline - 120, require_complete=True, stop=stop) if source else

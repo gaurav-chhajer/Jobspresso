@@ -50,6 +50,15 @@ class RequirementReviewTests(unittest.TestCase):
         self.clause = "Experience using Python"
         self.pending = [dict(text=self.clause, priority="must_have", status="manual_review")]
 
+    def test_local_only_skips_remote_review_even_with_all_keys_configured(self):
+        with patch.dict(reviewer.os.environ,self.keys),patch.object(
+                reviewer.requests,'post',side_effect=AssertionError('Remote review attempted')):
+            self.assertEqual(reviewer.assess(self.pending,primary_key='mock-1',conn=self.conn,
+                                             local_only=True),{})
+            result=reviewer.score_with_review(self.conn,'Python','Requirements\nComfortable with ambiguity',
+                    0.5,as_of_date=date(2026,11,16),primary_key='mock-1',local_only=True)
+        self.assertIn('score',result)
+
     def test_rate_limits_rotate_to_seventh_slot_and_reuse_validated_mapping(self):
         responses = [MagicMock(status_code=429) for _ in range(6)]
         success = MagicMock(status_code=200)

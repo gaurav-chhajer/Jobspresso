@@ -1,6 +1,7 @@
 """Catalog routing remains authenticated, bounded, additive and quota aware."""
 from datetime import datetime, timedelta, timezone
 import json
+from pathlib import Path
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -38,6 +39,42 @@ class CatalogIngestionTests(unittest.TestCase):
         data=dict(board_id=board['id'],fingerprint=board['fingerprint'],state='verified',listing_count=1,
                   eligible_count=0,saved_count=0,error_code='',fetched_at=NOW.isoformat(),profile_fingerprint='b'*64,inventory_digest='c'*64)
         return self.call('catalog-report',dict(data,**changes))
+
+    def test_lever_inventory_extension_is_additive_and_repeatable(self):
+        from backend import ats_board_catalog
+        root = Path(__file__).resolve().parents[1]
+        sql = (root / 'backend/migrations/085_refresh_lever_boards.sql').read_text(encoding='utf-8')
+        self.assertEqual(self.call('catalog-boards').json['total'], 0)
+        self.board('lever', 'https://jobs.lever.co/futo-org')
+        for _ in range(2):
+            self.conn.execute(sql)
+            self.conn.commit()
+        rows = dict(self.conn.execute('SELECT url,company_name FROM ats_board_catalog'))
+        self.assertEqual(rows['https://jobs.lever.co/futo-org'], 'Catalog Acme')
+        self.assertEqual(len(rows), 5)
+        self.assertTrue(rows.keys() <= ats_board_catalog.ROSTER_SOURCES)
+        self.assertEqual(self.call('catalog-boards?roster=1').json['total'], 5)
+
+    def test_roster_pages_only_include_scheduled_boards(self):
+        self.board()
+        scheduled=self.board('ashby','https://jobs.ashbyhq.com/astra')
+        page=self.call('catalog-boards?after=0&roster=1').json
+        self.assertEqual(page['total'],1)
+        self.assertEqual(page['boards'],[scheduled])
+        self.assertEqual(self.call('catalog-boards?after=0').json['total'],2)
+
+    def test_batches_fence_each_board_and_bound_requests(self):
+        board = self.board()
+        item = dict(board_id=board['id'], fingerprint=board['fingerprint'], listing_count=1)
+        for items in ([], [item] * 17):
+            self.assertEqual(self.call('catalog-batch', dict(operation='activate',items=items)).status_code,400)
+        reply = self.call('catalog-batch',dict(operation='activate',
+                          items=[dict(item,fingerprint='0'*64),None,item]))
+        self.assertEqual([r['status'] for r in reply.json['results']], [409,400,200])
+        report = dict(item,state='verified',eligible_count=0,saved_count=0,error_code='',
+                      fetched_at=NOW.isoformat(),profile_fingerprint='b'*64,inventory_digest='c'*64)
+        reply = self.call('catalog-batch',dict(operation='report',items=[report]))
+        self.assertEqual(reply.json['results'][0]['result'],dict(saved=True,page=dict(jobs=[],next=None)))
 
     def test_catalog_auth_pagination_and_legacy_limit_stay_separate(self):
         baseline=self.call('companies').json

@@ -16,6 +16,24 @@ from tests import test_cloud_worker
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_yc_employer_failure_keeps_other_verified_observations(self):
+        import io
+        roster = ('company,source\nNectar,https://www.ycombinator.com/companies/nectar/jobs\n'
+                  'Other,https://www.ycombinator.com/companies/other/jobs\n')
+        page = dict(company=dict(name='Nectar',slug='nectar'),
+                    companyUrl='https://www.ycombinator.com/companies/nectar',
+                    jobPostings=[dict(id=12, companyName='Nectar',companyUrl='/companies/nectar',
+                                      url='/companies/nectar/jobs/12',title='Engineer',location='India')])
+        coverage = {}
+        with patch.object(Path,'open',return_value=io.StringIO(roster)), \
+                patch.object(recovery.career_sources.Feed,'request',side_effect=['page',requests.Timeout]), \
+                patch('backend.yc_career_source.properties',return_value=page), \
+                patch.object(recovery.time,'monotonic',return_value=1):
+            jobs = recovery.yc_roster_jobs(300, threading.Event(), coverage)
+        self.assertFalse(coverage['complete'])
+        self.assertEqual([job['external_id'] for job in jobs], ['yc-12'])
+        self.assertEqual(jobs[0]['raw_json']['employer_name'], 'Nectar')
+
     def test_due_recovery_precedes_an_older_saved_refresh(self):
         self.setup_recovery()
         companies = [c for c in self.call('companies').json['companies'] if c['id'] in (1, 2)]

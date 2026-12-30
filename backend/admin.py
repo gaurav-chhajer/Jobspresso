@@ -302,6 +302,8 @@ def register_routes(app, connection, context, now, database, uploads):
                 key for key, value in career_sources.SOURCES.items() if value[1] == 'blocked'
             })
             placeholders = ','.join('?' for _ in unavailable) or 'NULL'
+            from backend.ats_board_catalog import ROSTER_SOURCES
+            conn.create_function('roster_member',1,lambda url: int((url or '').rstrip('/') in ROSTER_SOURCES))
             classified = f'''WITH company_states AS (
                 SELECT c.*,
                     CASE WHEN i.state='verified' THEN 'success'
@@ -319,7 +321,8 @@ def register_routes(app, connection, context, now, database, uploads):
                     WHEN fetch_error<>'' OR fetch_state='failed'
                         OR (fetch_state='running' AND julianday(fetch_updated_at)<julianday(?))
                         OR (fetch_state='success' AND julianday(fetch_updated_at)<julianday(?) -
-                            CASE WHEN catalog_board_id IS NOT NULL THEN 47.0/24 ELSE 0 END) THEN 'bad'
+                            CASE WHEN catalog_board_id IS NOT NULL AND NOT roster_member(board_slug)
+                                 THEN 47.0/24 ELSE 0 END) THEN 'bad'
                     WHEN unavailable=1 OR fetch_report_id IS NULL THEN 'warn'
                     WHEN fetch_state='running' THEN 'run'
                     ELSE 'ok' END health

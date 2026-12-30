@@ -11,6 +11,15 @@ from backend import career_sources as sources
 
 
 class CareerSourceTests(unittest.TestCase):
+    def test_oracle_short_pages_advance_by_returned_source_records(self):
+        first = dict(items=[dict(TotalJobsCount=3, requisitionList=[dict(Id='1', Title='Engineer'),
+                                                                  dict(Id='2', Title='Analyst')])])
+        last = dict(items=[dict(TotalJobsCount=3, requisitionList=[dict(Id='3', Title='Developer')])])
+        with patch.object(sources.Feed, 'json', side_effect=[first, last]) as request:
+            rows = sources.fetch('jpmorgan', require_complete=True)
+        self.assertEqual([row['external_id'] for row in rows], ['1', '2', '3'])
+        self.assertIn('offset=2', request.call_args.kwargs['params']['finder'])
+
     def test_cancelled_source_does_not_start_listing_and_closes_session(self):
         stop = threading.Event()
         stop.set()
@@ -509,7 +518,7 @@ class CareerSourceTests(unittest.TestCase):
             'cengage': ('workday', 'cengage'),
             'vgs': ('lever', 'verygoodsecurity'),
             'usergems': ('greenhouse', 'usergems'),
-            'abnormal': ('greenhouse', 'abnormalsecurity'),
+            'abnormal': ('ashby', 'Abnormal.ai'),
             'cloudbeds': ('greenhouse', 'cloudbeds'),
             'missionwired': ('lever', 'MissionWired'),
             'patreon': ('ashby', 'patreon'),

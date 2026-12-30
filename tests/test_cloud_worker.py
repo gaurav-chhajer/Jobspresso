@@ -444,6 +444,43 @@ class CloudEndpointTests(unittest.TestCase):
         self.assertEqual(unavailable['reason'], 'official_detail_410')
         self.assertEqual(pool.score.call_count, 1)
 
+    def test_first_match_queue_and_score_batch_preserve_validation(self):
+        first=self.call('work?after=0&queue=first').json
+        self.assertEqual(first['next'],1)
+        self.assertTrue(first['items'])
+        data=self.score_data(first['items'][0])
+        self.assertEqual(self.call('score-batch',{'items':[data]*17}).status_code,400)
+        items=[dict(data,result={}),dict(data,fingerprint='0'*64),data,data]
+        response=self.call('score-batch',{'items':items}).json['results']
+        self.assertEqual([r['status'] for r in response],[400,409,200,200])
+        self.assertTrue(response[2]['saved'])
+        self.assertTrue(response[3]['already_scored'])
+        self.assertNotEqual(self.call('work?after=0&queue=first').json['next'],1)
+        self.assertEqual(self.call('work?after=0&queue=backlog').json['next'],1)
+
+    def test_local_queue_does_not_call_paid_models_and_batches_writes(self):
+        client=MagicMock()
+        def hosted(route,data=None):
+            response=self.call(route,data)
+            self.assertEqual(response.status_code,200)
+            return response.json
+        client.call.side_effect=hosted
+        class Scorer:
+            conn=self.conn
+        with patch('requests.sessions.Session.request',side_effect=AssertionError('External network call')), \
+                patch('backend.semantic_similarity.fuzzy_skill_matches',return_value=[]), \
+                patch.object(runner.time,'monotonic',return_value=0), \
+                patch.object(pipeline,'GROQ_API_KEY','unused-test-value'), \
+                patch.object(runner,'GroqKeyPool',side_effect=AssertionError('Remote review')), \
+                patch.object(role_titles,'generate_gemini',side_effect=AssertionError('Remote titles')):
+            self.assertEqual(runner.score_pending_deterministic(client,2100,Scorer()),0)
+        paths=[c.args[0] for c in client.call.call_args_list]
+        self.assertEqual(paths[0],'work?after=0&queue=first')
+        self.assertIn('work?after=0&queue=backlog',paths)
+        self.assertIn('score-batch',paths)
+        self.assertNotIn('score',paths)
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM scores WHERE is_stale=0').fetchone()[0],2)
+
     def test_score_validation_deduplication_and_changed_resume(self):
         data = self.score_data(self.item())
         self.assertEqual(self.call("score", dict(data, result={})).status_code, 400)
@@ -1030,6 +1067,20 @@ class CloudEndpointTests(unittest.TestCase):
 
 
 class CloudRunnerTests(unittest.TestCase):
+    def test_score_batches_split_and_validate_every_acknowledgement(self):
+        client=MagicMock()
+        items=[dict(user_id=1,job_id=i,result={'evidence':'x'*200}) for i in (1,2)]
+        client.call.side_effect=[dict(results=[dict(user_id=1,job_id=1,status=200,saved=True)]),
+                                 dict(results=[dict(user_id=1,job_id=2,status=409)])]
+        with patch.object(runner,'MAX_BODY_BYTES',350):
+            self.assertEqual(runner.save_score_batch(client,items),1)
+        self.assertEqual(client.call.call_count,2)
+        client.call.side_effect=None
+        for reply in ([],[dict(user_id=1,job_id=3,status=200,saved=True)]):
+            client.call.return_value=dict(results=reply)
+            with self.assertRaises(ValueError):
+                runner.save_score_batch(client,items[:1])
+
     def test_score_save_requires_explicit_write_acknowledgement(self):
         client = MagicMock()
         item = dict(user=dict(id=1), job=dict(id=2), fingerprint='0' * 64)

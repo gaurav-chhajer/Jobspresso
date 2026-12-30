@@ -5,6 +5,8 @@ description request for every worldwide vacancy during the evening fetch.
 """
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import hashlib
 import json
 import logging
@@ -123,7 +125,7 @@ SOURCES = {
     'cengage': ('Cengage Group', 'workday', 'https://cengage.wd5.myworkdayjobs.com'),
     'vgs': ('VGS (Very Good Security)', 'lever', 'https://api.lever.co'),
     'usergems': ('UserGems', 'greenhouse', 'https://boards-api.greenhouse.io'),
-    'abnormal': ('Abnormal AI', 'greenhouse', 'https://boards-api.greenhouse.io'),
+    'abnormal': ('Abnormal AI', 'ashby', 'https://api.ashbyhq.com'),
     'cloudbeds': ('Cloudbeds', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'missionwired': ('MissionWired', 'lever', 'https://api.lever.co'),
     'patreon': ('Patreon', 'ashby', 'https://api.ashbyhq.com'),
@@ -170,7 +172,7 @@ BOARD_SLUGS = {'instrumentl': 'Instrumentl', 'sourcegraph': 'sourcegraph91',
                'automattic': 'automatticcareers', 'smartworking': 'smart-working-solutions',
                'sprinto': 'Sprinto', 'weekday': 'weekdayworks', 'ocrolus': 'ocrolusinc',
                'renaissance': 'renaissancelearning-nam', 'vgs': 'verygoodsecurity',
-               'abnormal': 'abnormalsecurity', 'missionwired': 'MissionWired',
+               'abnormal': 'Abnormal.ai', 'missionwired': 'MissionWired',
                'schneidergeospatial': 'schneidergis', 'himsandhers': 'hims-and-hers',
                'two_dots': 'two-dots'}
 WORKDAY = {'synechron': ('synechron', 'SynechronCareers'), 'hotstar': ('jiostar', 'JioStar'), 'bofa': ('ghr', 'lateral-us'),
@@ -512,7 +514,7 @@ def fetch(key, deadline=None, *, require_complete=False, coverage=None, stop=Non
         feed.check_stopped()
         rows = []
         try:
-            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce', 'microsoft') and not require_complete:
+            if coverage is not None and key in ('wipro', 'jpmorgan', 'pwc', 'bofa', 'salesforce', 'microsoft', 'meta') and not require_complete:
                 _listings(feed, rows, allow_count_changes=True)
             else:
                 _listings(feed, rows)
@@ -1160,8 +1162,7 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
         paths = [node.text for node in sitemap.iter() if node.tag.rsplit('}', 1)[-1] == 'loc']
         if len(paths) > MAX_LISTINGS or len(set(paths)) != len(paths):
             raise ValueError('Meta listing sitemap is oversized or contains duplicates')
-        for index, path in enumerate(paths):
-            feed.progress.update(page=index + 1, expected=len(paths), batch_rows=1)
+        def read_posting(feed,path):
             if not isinstance(path, str):
                 raise ValueError('Meta listing URL is missing')
             match = re.fullmatch(re.escape(origin) + r'/profile/job_details/([0-9]{1,20})/', path)
@@ -1197,9 +1198,39 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
                 locations.append(', '.join(value for value in parts if value))
             if posting.get('jobLocationType') == 'TELECOMMUTE':
                 locations.insert(0, 'Remote')
-            rows.append(job(key, match[1], posting.get('title'), '; '.join(locations) or None, path,
+            return job(key, match[1], posting.get('title'), '; '.join(locations) or None, path,
                             version=posting.get('datePosted'), description=description,
-                            employment=posting.get('employmentType')))
+                            employment=posting.get('employmentType'))
+
+        if not allow_count_changes:
+            for path in paths:
+                rows.append(read_posting(feed,path))
+            return rows
+
+        # A stale sitemap link must not starve later jobs. Each reader owns
+        # a distinct HTTP session and at most one outstanding request.
+        with closing(Feed(key,feed.deadline,stop=feed.stop)) as second, ThreadPoolExecutor(max_workers=2) as pool:
+            for offset in range(0,len(paths),2):
+                feed.check_stopped()
+                # Feed.request requires a full second to start another read.
+                if feed.deadline - time.monotonic() < 1:
+                    feed.progress['coverage_incomplete']=True
+                    break
+                pair=zip((feed,second),paths[offset:offset+2])
+                futures=[pool.submit(read_posting,reader,path) for reader,path in pair]
+                for index,future in enumerate(futures,offset+1):
+                    feed.progress.update(page=index,expected=len(paths),batch_rows=1)
+                    try:
+                        rows.append(future.result())
+                    except (ValueError,KeyError,TypeError,requests.HTTPError) as error:
+                        if isinstance(error,requests.HTTPError) and (error.response is None or
+                                error.response.status_code not in (404,410)):
+                            raise
+                        feed.progress['coverage_incomplete']=True
+                        logging.getLogger(__name__).warning('Meta posting deferred: index=%d error=%s',
+                                                           index,type(error).__name__)
+        if paths and not rows:
+            raise ValueError('No valid Meta job observations')
         return rows
     if kind == 'sitemap':
         page = Page(feed.request('/job-details-sitemap'))
@@ -1449,7 +1480,7 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
                 batch.append(job(key, identifier, item['Title'], item.get('PrimaryLocation'),
                                  f'{origin}/hcmUI/CandidateExperience/en/sites/{site}/job/{identifier}',
                                  version=item.get('PostedDate'), employment=item.get('JobSchedule')))
-            oracle_offset += 100
+            oracle_offset += len(items)
             oracle_slots += len(items)
         elif kind == 'smartrecruiters':
             payload = feed.json('/v1/companies/NielsenIQ/postings',

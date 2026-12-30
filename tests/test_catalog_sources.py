@@ -46,6 +46,17 @@ class CatalogSourceTests(unittest.TestCase):
         self.addCleanup(feed.close)
         self.assertEqual(feed.origin,'https://api.eu.lever.co')
 
+    def test_lever_keeps_open_posting_when_publisher_omits_description(self):
+        row = self.fetch('lever', [
+            dict(id='a', text='Engineer', hostedUrl='https://jobs.eu.lever.co/acme/a',
+                 description=' ', lists=[dict(content='')])
+        ])[0]
+        self.assertEqual(row['external_id'], 'a')
+        self.assertNotIn('descriptionHtml', row['raw_json'])
+        with patch.object(sources.time,'monotonic',return_value=10), \
+                self.assertRaisesRegex(ValueError,'Full catalog description missing'):
+            sources.prepare_job(self.board('lever'),row,100)
+
     def test_bamboo_listing_and_identity_checked_details(self):
         row=self.fetch('bamboohr',dict(result=[dict(id='1',jobOpeningName='Engineer',atsLocation=dict(city='Pune',country='India'))]))[0]
         self.assertNotIn('descriptionHtml',row['raw_json'])
@@ -86,6 +97,31 @@ class CatalogSourceTests(unittest.TestCase):
         with patch.object(sources.time,'monotonic',return_value=10),patch.object(sources.CatalogFeed,'json',side_effect=[smart,smart]):
             rows=sources.fetch(self.board('smartrecruiters'),100)
         self.assertEqual(rows[0]['external_id'],'1')
+
+    def test_unpublished_workday_row_advances_cursor_without_inventing_a_job(self):
+        page=dict(total=4,jobPostings=[dict(title='Engineer',externalPath='/job/Engineer_JR1'),
+                                     dict(externalPath='/job/NoTitle_JR3'),
+                                     dict(bulletFields=['R-123'])])
+        second=dict(total=0,jobPostings=[dict(title='Analyst',externalPath='/job/Analyst_JR2')])
+        coverage={}
+        with patch.object(sources.time,'monotonic',return_value=10),patch.object(
+                sources.CatalogFeed,'json',side_effect=[page,second,page]) as request:
+            jobs=sources.fetch(self.board('workday'),100,coverage=coverage)
+        self.assertEqual([j['external_id'] for j in jobs],['JR1','JR2'])
+        self.assertEqual(request.call_args_list[1].kwargs['data']['offset'],3)
+        self.assertEqual(coverage,{'unpublished':2})
+
+    def test_repeated_workday_path_retains_distinct_observations_with_incomplete_coverage(self):
+        item=dict(title='Engineer',externalPath='/job/Engineer_JR1')
+        page=dict(total=2,jobPostings=[item,item])
+        coverage={}
+        with patch.object(sources.time,'monotonic',return_value=10),patch.object(
+                sources.CatalogFeed,'json',return_value=page):
+            jobs=sources.fetch(self.board('workday'),100,coverage=coverage)
+            with self.assertRaises(ValueError):
+                sources.fetch(self.board('workday'),100)
+        self.assertEqual(len(jobs),1)
+        self.assertEqual(coverage,{'repeated':1})
 
     def test_pagination_duplicates_drift_and_wrong_employers_fail_closed(self):
         item=dict(id='1',name='Engineer',company=dict(identifier='Acme'),location={})

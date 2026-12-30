@@ -1,6 +1,7 @@
 """Bounded, credential-free worker observations for administrators."""
 
 from datetime import datetime, timedelta, timezone
+from backend.ats_board_catalog import ROSTER_SOURCES
 
 
 def save(conn, value):
@@ -29,7 +30,7 @@ def observations(conn, now):
     result = {}
     managed={}
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ats_board_ingestion'").fetchone():
-        managed={row['id']:dict(row) for row in conn.execute('''SELECT c.id,i.state,i.fetched_at,
+        managed={row['id']:dict(row) for row in conn.execute('''SELECT c.id,c.board_slug,i.state,i.fetched_at,
             i.last_success_at,i.saved_count,i.error_code FROM companies c LEFT JOIN ats_board_ingestion i
             ON i.board_id=c.catalog_board_id WHERE c.catalog_board_id IS NOT NULL''')}
     for row in conn.execute('SELECT * FROM worker_health'):
@@ -44,14 +45,15 @@ def observations(conn, now):
                 and now - datetime.fromisoformat(item['updated_at']) > timedelta(hours=1)):
             item['display_state'] = 'Stale'
         result[(item['worker'], item['company_id'])] = item
-    # Catalog sources refresh daily; their receipt timestamp must not make a
+    # Catalog sources have separate deadlines; their receipt timestamp must not make a
     # stopped legacy worker appear alive. Use the actual source observation.
     for identity,source in managed.items():
         if source['state'] is None:
             continue
         verified=source['state']=='verified'
         display='Success' if verified else source['state'].replace('_',' ').title()
-        if verified and now-datetime.fromisoformat(source['fetched_at'])>timedelta(hours=48):
+        stale_after = 1 if source['board_slug'].rstrip('/') in ROSTER_SOURCES else 48
+        if verified and now-datetime.fromisoformat(source['fetched_at'])>timedelta(hours=stale_after):
             display='Stale'
         result[('fetch',identity)]=dict(worker='fetch',company_id=identity,
             state='success' if verified else 'failed',updated_at=source['fetched_at'],

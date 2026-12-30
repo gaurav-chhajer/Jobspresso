@@ -31,7 +31,8 @@ class CatalogWorkerTests(unittest.TestCase):
             futures=[]
             for _ in range(4):
                 futures.append(executor.submit(fetch_recovery.prepare_with_slots,{},deadline,stop,slots))
-                futures.append(executor.submit(catalog_recovery.download,{},[],deadline,stop,slots))
+                futures.append(executor.submit(catalog_recovery.download,
+                                               {'id': 1, 'platform': 'ashby'},[],deadline,stop,slots))
             for future in futures:future.result(timeout=10)
         self.assertEqual(peak,4)
         with patch.object(fetch_recovery,'prepare',side_effect=ValueError('Synthetic source failure')):

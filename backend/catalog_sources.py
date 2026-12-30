@@ -134,8 +134,10 @@ def _simple(feed):
             category = item.get('categories') or {}
             if not isinstance(category,dict):
                 raise ValueError('Invalid Lever categories')
+            description = '\n'.join(parts)
             rows.append(_job(item['id'],item['text'],category.get('location'),item['hostedUrl'],
-                             '\n'.join(parts),category.get('commitment'),category.get('team')))
+                             description if description.strip() else None,
+                             category.get('commitment'),category.get('team')))
         return rows
     if platform=='bamboohr':
         items = _items(feed.json('/careers/list')['result'])
@@ -189,7 +191,17 @@ def _simple(feed):
     raise ValueError('Catalog platform needs a paginated adapter')
 
 
-def _paginated(feed):
+def _workday_placeholder(item):
+    fields=item.get('bulletFields')
+    path=item.get('externalPath')
+    if (isinstance(path,str) and path.startswith('/job/') and '_' in path
+            and not item.get('title') and len(path)<=4000):
+        return path.rsplit('_',1)[-1]
+    return (set(item)=={'bulletFields'} and isinstance(fields,list) and len(fields)==1
+            and isinstance(fields[0],str) and re.fullmatch(r'[A-Za-z0-9.-]{1,100}',fields[0]) and fields[0])
+
+
+def _paginated(feed,coverage=None):
     platform = feed.platform
     if platform=='workday':
         if not feed.slug or '/' in feed.slug:
@@ -206,16 +218,29 @@ def _paginated(feed):
             return _count(value['totalFound']),_items(value['content'])
     expected, items = page(0)
     rows, seen = [],set()
+    placeholders=set()
+    paths={}
+    repeated=0
     while True:
         feed.check_stopped()
         if not items and len(rows)!=expected:
             raise ValueError('Catalog pagination ended before advertised count')
         for item in items:
             if platform=='workday':
+                identifier=_workday_placeholder(item) if coverage is not None else None
+                if identifier:
+                    if identifier in placeholders:
+                        raise ValueError('Repeated Workday placeholder')
+                    placeholders.add(identifier)
+                    continue
                 external = item['externalPath']
                 if not isinstance(external,str) or not external.startswith('/job/') or '_' not in external:
                     raise ValueError('Invalid catalog Workday path')
                 identity = external.rsplit('_',1)[1]
+                if coverage is not None and identity in paths and paths[identity]==external:
+                    repeated+=1
+                    continue
+                paths[identity]=external
                 location = item.get('locationsText')
                 if isinstance(location,str) and re.fullmatch(r'[0-9]+ Locations',location,re.I):
                     location = None  # A count is not geographic evidence; detail supplies locations.
@@ -237,25 +262,34 @@ def _paginated(feed):
                 raise ValueError('Repeated catalog page cannot establish complete coverage')
             seen.add(row['external_id'])
             rows.append(row)
-        if len(rows)>expected:
+        received=len(rows)+len(placeholders)+repeated
+        if received>expected:
             raise ValueError('Catalog pagination exceeded advertised count')
-        if len(rows)==expected:
+        if received==expected:
             break
-        count,items = page(len(rows))
+        count,items = page(received)
         if count!=expected and not (platform=='workday' and count==0):
             raise ValueError('Catalog advertised count changed during pagination')
     final_count, first = page(0)
+    if placeholders:
+        if not rows or placeholders.intersection(seen):
+            raise ValueError('Ambiguous Workday inventory')
+        coverage['unpublished']=len(placeholders)
+        first=[item for item in first if _workday_placeholder(item) not in placeholders]
+    if repeated:
+        coverage['repeated']=repeated
+        first=list({item['externalPath']:item for item in first}.values())
     first_ids = {str(item['externalPath']).rsplit('_',1)[-1] if platform=='workday' else str(item['id']) for item in first}
     if final_count!=expected or len(first)>len(rows) or not first_ids.issubset(seen):
         raise ValueError('Catalog inventory changed during final reconciliation')
     return rows
 
 
-def fetch(board, deadline, stop=None):
+def fetch(board, deadline, stop=None, *, coverage=None):
     feed = CatalogFeed(board,deadline,stop)
     try:
         feed.check_stopped()
-        rows = _paginated(feed) if feed.platform in ('workday','smartrecruiters') else _simple(feed)
+        rows = _paginated(feed,coverage) if feed.platform in ('workday','smartrecruiters') else _simple(feed)
         if time.monotonic() >= deadline:
             raise ValueError('Catalog fetch exceeded its time budget')
         if len(rows)>MAX_BOARD_JOBS or len({row['external_id'] for row in rows})!=len(rows):

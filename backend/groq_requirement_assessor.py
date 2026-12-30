@@ -111,7 +111,7 @@ def _validated_terms(text, terms):
     return terms if checked["accepted"] or checked["review"] else []
 
 
-def assess(requirements, *, primary_key, resume_text="", conn=None):
+def assess(requirements, *, primary_key, resume_text="", conn=None, local_only=False):
     """Review pending clauses, sharing only source-validated JD terms."""
     if not isinstance(requirements, list):
         raise ValueError("Requirements must be a list")
@@ -137,7 +137,7 @@ def assess(requirements, *, primary_key, resume_text="", conn=None):
                     results[text] = terms
                     continue
         pending[text] = digest
-    if not pending:
+    if not pending or local_only:
         if results:
             logger.info("Requirement review reused %d local mappings", len(results))
         return results
@@ -188,14 +188,15 @@ def assess(requirements, *, primary_key, resume_text="", conn=None):
     return results
 
 
-def score_with_review(conn, resume_text, jd_text, similarity, *, primary_key, **options):
+def score_with_review(conn, resume_text, jd_text, similarity, *, primary_key, local_only=False, **options):
     """Only invoke the reviewer after local evidence checks leave unresolved clauses."""
     result = deterministic_scoring.score(resume_text, jd_text, similarity, **options)
     pending = [dict(entry, text=entry["jd"]) for entry in result["requirement_evidence"]
                if entry["status"] == "manual_review"]
     if not pending:
         return result
-    proposals = assess(pending, primary_key=primary_key, resume_text=resume_text, conn=conn)
+    proposals = assess(pending, primary_key=primary_key, resume_text=resume_text, conn=conn,
+                       **({'local_only':True} if local_only else {}))
     # Mixed clauses already carry local checks. Never replace these with a model guess.
     eligible = {entry["jd"] for entry in pending if not entry["criteria"]}
     mappings = {}

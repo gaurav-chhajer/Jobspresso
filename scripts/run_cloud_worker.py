@@ -19,7 +19,7 @@ import requests
 
 from backend import hosting, pipeline_skeleton as pipeline
 from backend import career_sources, groq_limits, role_titles, tavily_search, web_discovery
-from backend.cloud_worker import MAX_BODY_BYTES, MAX_COMPANIES, MAX_WORK_ITEMS, MAX_JOBS, worker_key
+from backend.cloud_worker import MAX_BODY_BYTES, MAX_COMPANIES, MAX_WORK_ITEMS, MAX_JOBS, MAX_SCORE_BATCH, worker_key
 from backend.job_ingestion import deduplicate, mode_for_source, observation_batches
 
 logger = logging.getLogger(__name__)
@@ -191,6 +191,7 @@ class GroqKeyPool:
 class DeterministicScoringPool:
     """Parallel local fit scoring with model-assisted title profiles."""
     requires_groq = False
+    local_only = False
 
     def __init__(self, client, deadline, scorer=None):
         from backend.local_embeddings import LocalScorer
@@ -213,7 +214,7 @@ class DeterministicScoringPool:
         if not self.parallel_enabled:
             future = Future()
             try:
-                future.set_result(pipeline.score_job_deterministic(user, job, company_name, self.scorer))
+                future.set_result(self._evaluate(user, job, company_name, self.scorer))
             except Exception as error:
                 future.set_exception(error)
             return future
@@ -227,9 +228,16 @@ class DeterministicScoringPool:
             self.worker_state.scorer = scorer
             with self.worker_scorers_lock:
                 self.worker_scorers.append(scorer)
-        return pipeline.score_job_deterministic(user, job, company_name, scorer)
+        return self._evaluate(user, job, company_name, scorer)
+
+    def _evaluate(self,user,job,company_name,scorer):
+        if self.local_only:
+            return pipeline.score_job_deterministic(user,job,company_name,scorer,local_only=True)
+        return pipeline.score_job_deterministic(user,job,company_name,scorer)
 
     def suggest_titles(self, user):
+        if self.local_only:
+            return role_titles.local_profile(user)
         if os.environ.get("GEMINI_API_KEY", "").strip() and os.environ.get("GEMINI_MODEL", "").strip():
             try:
                 return role_titles.generate_gemini(user)
@@ -625,6 +633,7 @@ def score_pending(client, deadline, stop, *, quota=None):
 def score_pending_deterministic(client, deadline, scorer, stop=None):
     """Process hosted fit-score work with the local model and no Groq score request."""
     pool = DeterministicScoringPool(client, deadline, scorer=scorer)
+    pool.local_only = True
     result = 1
     try:
         result = _score_pending(client, deadline, pool, stop=stop)
@@ -644,8 +653,38 @@ def save_score_result(client, item, result):
     raise ValueError("Invalid hosted score acknowledgement")
 
 
+def save_score_batch(client, items):
+    if not 1<=len(items)<=MAX_SCORE_BATCH:
+        raise ValueError('Invalid local score batch')
+    request={'items':items}
+    if len(json.dumps(request,allow_nan=False).encode())>MAX_BODY_BYTES:
+        if len(items)==1:
+            raise ValueError('Score exceeds hosted transfer limit')
+        middle=len(items)//2
+        return save_score_batch(client,items[:middle])+save_score_batch(client,items[middle:])
+    response=client.call('score-batch',request)
+    results=response.get('results') if isinstance(response,dict) else None
+    if not isinstance(results,list) or len(results)!=len(items):
+        raise ValueError('Incomplete score batch acknowledgement')
+    saved=0
+    for item,result in zip(items,results):
+        if (not isinstance(result,dict) or result.get('user_id')!=item['user_id']
+                or result.get('job_id')!=item['job_id']):
+            raise ValueError('Score batch identity mismatch')
+        if result.get('status')==409:
+            logger.info('Changed scoring inputs discarded, latest version remains queued')
+        elif result.get('status')==200 and result.get('saved') is True:
+            saved+=1
+        elif not (result.get('status')==200 and result.get('saved') is False
+                  and result.get('already_scored') is True):
+            raise ValueError('Invalid score batch acknowledgement')
+    return saved
+
+
 def _score_pending(client, deadline, pool, successful=None, failed=False, stop=None):
     queued = successful is None
+    batched = queued and isinstance(pool,DeterministicScoringPool) and pool.local_only
+    queue = 'first' if batched else ''
     after, scores, accounts, skipped = 0, 0, 0, 0
     saved, candidate_failures, title_requests = 0, 0, 0
     company_query = "" if queued else "".join("&company_id=" + str(company_id) for company_id in sorted(successful))
@@ -658,7 +697,8 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                 return 0
             logger.error("Matching time budget reached; remaining scores deferred")
             return 1
-        payload = client.call("work?after=" + str(after) + company_query)
+        route = "work?after=" + str(after) + company_query + ('&queue='+queue if queue else '')
+        payload = client.call(route)
         if "role_profile_required" in payload:
             required = payload["role_profile_required"]
             if (not isinstance(required, dict) or not isinstance(required.get("user"), dict) or
@@ -684,18 +724,22 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                 raise RuntimeError("Resume title profile was not acknowledged")
             logger.info("Resume role-family profile saved: user_id=%s families=%s status=%s",
                         required["user"]["id"], len(profile["families"]), profile["status"])
-            payload = client.call("work?after=" + str(after) + company_query)
+            payload = client.call(route)
             if "role_profile_required" in payload:
                 raise RuntimeError("Resume title profile changed; restart the scoring batch")
         if "next" not in payload:
             raise ValueError("Missing work cursor")
         next_id = cursor(payload["next"], after)
         items = payload.get("items")
-        if not isinstance(items, list) or len(items) > MAX_WORK_ITEMS:
+        if not isinstance(items, list) or len(items) > (MAX_SCORE_BATCH if batched else MAX_WORK_ITEMS):
             raise ValueError("Invalid work batch")
         if next_id is None:
             if items:
                 raise ValueError("Work without an account cursor")
+            if queue=='first':
+                queue='backlog'
+                after=0
+                continue
             logger.info("Scoring summary: eligible_accounts=%s evaluations_attempted=%s candidates_skipped_failed_boards=%s scores_saved=%s candidates_failed=%s partial_failure=%s title_profiles_attempted=%s",
                         accounts, scores, skipped, saved, candidate_failures, failed, title_requests)
             return 0 if queued else int(failed)
@@ -841,6 +885,7 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                     candidate_failures += 1
                     continue
                 return 1
+        completed_scores=[]
         for item, future in pending_scores:
             if stop is not None and stop.is_set():
                 return 1
@@ -848,6 +893,10 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
             try:
                 result = future.result()
                 stage = "save"
+                if batched:
+                    completed_scores.append(dict(user_id=item['user']['id'],job_id=item['job']['id'],
+                                                 fingerprint=item['fingerprint'],result=result))
+                    continue
                 if save_score_result(client, item, result):
                     saved += 1
             except groq_limits.CooldownPending:
@@ -872,6 +921,10 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                     candidate_failures += 1
                     continue
                 return 1
+        if completed_scores:
+            if stop is not None and stop.is_set():
+                return 1
+            saved+=save_score_batch(client,completed_scores)
         if budget_reached:
             logger.info("Queue batch budget reached; pending jobs remain stored for the next batch.")
             return 0

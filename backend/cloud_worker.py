@@ -28,6 +28,7 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_COMPANIES = 1000
 MAX_JOBS = 5000
 MAX_WORK_ITEMS = 5
+MAX_SCORE_BATCH = 16
 DESCRIPTION_COOLDOWN = timedelta(minutes=30)
 SCORE_COVERAGE_PAGE_SIZE = 1000
 MAX_RESCORE_ITEMS = 5000
@@ -473,13 +474,21 @@ def register_routes(application, connection, database):
     def work():
         after = store.integer(request.args.get("after", "0"), 0, 2147483647)
         company_values = request.args.getlist("company_id")
+        queue=request.args.get('queue','')
+        if queue not in ('','first','backlog') or (queue and company_values):
+            raise ValueError('Invalid scoring queue')
+        limit={'':MAX_WORK_ITEMS,'first':3,'backlog':MAX_SCORE_BATCH}[queue]
         if len(company_values) > MAX_COMPANIES:
             raise ValueError("Too many candidate companies")
         company_ids = {store.integer(value, 1, 2147483647) for value in company_values}
         conn = connection()
         user = conn.execute("""SELECT u.id,u.resume_text,u.preferences_json FROM users u
             JOIN accounts a ON a.user_id=u.id WHERE u.id>? AND u.active=1
-            AND a.email_verified=1 AND trim(u.resume_text)<>'' ORDER BY u.id LIMIT 1""", (after,)).fetchone()
+            AND a.email_verified=1 AND trim(u.resume_text)<>''
+            AND (?=0 OR NOT EXISTS (
+                SELECT 1 FROM scores s JOIN jobs j ON j.id=s.job_id JOIN companies c ON c.id=j.company_id
+                WHERE s.user_id=u.id AND s.is_stale=0 AND j.is_active=1 AND c.active=1))
+            ORDER BY u.id LIMIT 1""", (after,queue=='first')).fetchone()
         if user is None:
             return {"items": [], "next": None}
         items = []
@@ -516,7 +525,7 @@ def register_routes(application, connection, database):
                 candidates = role_titles.select(candidates, profile)[:MAX_WORK_ITEMS]
         else:
             candidates = pipeline.matching_work_batch(
-                conn, user, profile, MAX_WORK_ITEMS if profile else 1, skip_deferred=True)
+                conn, user, profile, limit if profile else 1, skip_deferred=True)
         if not candidates and (profile is not None or conn.execute(
                 'SELECT 1 FROM user_settings WHERE user_id=? AND subscriptions_configured=1', (user['id'],)).fetchone()):
             return empty_work()
@@ -531,6 +540,8 @@ def register_routes(application, connection, database):
             items.append(dict(user=dict(user), job=dict(job), company_name=company[0],
                               fingerprint=fingerprint(work_identity(user, job))))
         payload = {"items": items, "next": user["id"]}
+        while queue and len(items)>1 and len(json.dumps(payload).encode())>MAX_BODY_BYTES:
+            items.pop()
         if not items:
             payload = empty_work()
         if len(json.dumps(payload).encode()) > MAX_BODY_BYTES:
@@ -722,7 +733,28 @@ def register_routes(application, connection, database):
 
     @routes.post("/score")
     def score():
-        data = body()
+        return save_one_score(body())
+
+    @routes.post('/score-batch')
+    def score_batch():
+        items=body().get('items')
+        if not isinstance(items,list) or not 1<=len(items)<=MAX_SCORE_BATCH:
+            raise ValueError('Invalid score batch size')
+        results=[]
+        for item in items:
+            try:
+                if not isinstance(item,dict):
+                    raise ValueError('Invalid score item')
+                result=save_one_score(item)
+            except ValueError:
+                results.append({'status':400})
+                continue
+            status=result[1] if isinstance(result,tuple) else 200
+            results.append(dict(user_id=item['user_id'],job_id=item['job_id'],status=status,
+                                **(result if status==200 else {})))
+        return dict(results=results)
+
+    def save_one_score(data):
         user_id, job_id = positive_id(data.get("user_id")), positive_id(data.get("job_id"))
         conn = connection()
         with run_pipeline.exclusive_cycle(Path(database).parent / "pipeline.lock"), conn:
