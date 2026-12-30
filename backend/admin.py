@@ -145,8 +145,19 @@ def register_routes(app, connection, context, now, database, uploads):
     def company_destination(board_slug, company_id=None):
         linked = connection().execute('SELECT url FROM ats_board_catalog WHERE company_id=?', (company_id,))
         scheduled = roster_member(board_slug) or any(roster_member(row['url']) for row in linked)
+        if not scheduled and company_id:
+            conn = connection()
+            conn.create_function('roster_member', 1, roster_member, deterministic=True)
+            scheduled = conn.execute(f'''SELECT 1 FROM companies c
+                JOIN worker_health h ON h.worker='fetch' AND h.company_id=c.id
+                WHERE c.id=? AND ({verified_roster_source})''',
+                (company_id, (now() - timedelta(hours=1)).isoformat())).fetchone()
         scope = 'roster' if scheduled else 'other'
         return redirect(url_for('admin.page', page='companies', scope=scope))
+
+    verified_roster_source = """roster_member(c.career_source) AND c.active=1 AND c.discovery_only=0
+        AND h.state IN ('success','running') AND COALESCE(h.error_code,'')=''
+        AND julianday(h.last_success_at)>=julianday(?)"""
 
     def mcp_page(token=None):
         active = connection().execute(
@@ -329,7 +340,7 @@ def register_routes(app, connection, context, now, database, uploads):
                 LEFT JOIN ats_board_ingestion i ON i.board_id=c.catalog_board_id
                 WHERE c.name LIKE ? ESCAPE '\\' AND (roster_member(c.board_slug) OR EXISTS (
                     SELECT 1 FROM ats_board_catalog b WHERE b.company_id=c.id AND roster_member(b.url)
-                ))=?
+                ) OR COALESCE(({verified_roster_source}),0))=?
             ), classified AS (
                 SELECT *, CASE
                     WHEN active=0 OR discovery_only=1 THEN 'off'
@@ -343,7 +354,8 @@ def register_routes(app, connection, context, now, database, uploads):
                     ELSE 'ok' END health
                 FROM company_states
             ) '''
-            parameters = (*unavailable, store.like_pattern(query), int(selected['scope'] == 'roster'),
+            parameters = (*unavailable, store.like_pattern(query),
+                          (stamp - timedelta(hours=1)).isoformat(), int(selected['scope'] == 'roster'),
                           (stamp - timedelta(minutes=15)).isoformat(), (stamp - timedelta(hours=1)).isoformat())
             data['company_counts'] = dict(conn.execute(classified + '''SELECT COUNT(*) total,
                 COALESCE(SUM(active=1),0) active, COALESCE(SUM(active=0),0) inactive,

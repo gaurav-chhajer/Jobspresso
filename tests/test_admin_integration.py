@@ -163,6 +163,24 @@ class AdminIntegrationTests(unittest.TestCase):
         self.assertNotIn(b'ScopeCo YC', other.data)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM companies WHERE name LIKE 'ScopeCo%'").fetchone()[0], 4)
 
+    def test_roster_includes_verified_registered_sources(self):
+        for key, state, age in [('adobe', 'success', 10), ('airbnb', 'failed', 10), ('alpaca', 'success', 61)]:
+            company_id = self.conn.execute(
+                "INSERT INTO companies(name,ats_type,board_slug,career_source) VALUES(?,'lever',?,?)",
+                ('LegacyCo ' + key, 'career-site-' + key, key),
+            ).lastrowid
+            stamp = (NOW - timedelta(minutes=age)).isoformat()
+            self.conn.execute(
+                "INSERT INTO worker_health(worker,company_id,state,updated_at,last_success_at) VALUES('fetch',?,?,?,?)",
+                (company_id, state, stamp, stamp),
+            )
+        self.conn.commit()
+        page = self.client.get('/admin/area/companies?q=LegacyCo')
+        self.assertIn(b'Showing 1 of 1 companies', page.data)
+        self.assertIn(b'LegacyCo adobe', page.data)
+        self.assertNotIn(b'LegacyCo airbnb', page.data)
+        self.assertNotIn(b'LegacyCo alpaca', page.data)
+
     def test_company_filters_run_before_pagination_and_preserve_totals(self):
         self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active) VALUES(?,'lever',?,?)",
                               [('PageCo %03d' % i, 'pageco-%d' % i, int(i < 40)) for i in range(47)])
