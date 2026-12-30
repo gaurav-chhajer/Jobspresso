@@ -226,10 +226,10 @@ def generate_gemini(user):
 
 
 def validate_custom(value):
-    """User-selected families are bounded but need not be AI-supported suggestions."""
+    """Validate manual categories, which may share related titles."""
     if not isinstance(value,list) or not 1<=len(value)<=MAX_FAMILIES:
         raise ValueError('Choose one to seven matching families')
-    names,aliases=set(),set()
+    names=set()
     for entry in value:
         if not isinstance(entry,dict) or set(entry)!={'family','aliases'}:
             raise ValueError('Invalid custom family')
@@ -242,14 +242,9 @@ def validate_custom(value):
         names.add(name.casefold())
         if not isinstance(titles,list) or not 1<=len(titles)<=MAX_ALIASES:
             raise ValueError('Each family needs one to twenty titles')
-        terms=set()
         for title in titles:
             if not isinstance(title,str) or not title.strip() or len(title)>MAX_TITLE_LENGTH or any(ord(c)<32 for c in title) or not title_terms(title):
                 raise ValueError('Use short, usable job titles')
-            terms.add(title_terms(title))
-        if terms & aliases:
-            raise ValueError('Equivalent titles must stay in one family')
-        aliases.update(terms)
     return value
 
 

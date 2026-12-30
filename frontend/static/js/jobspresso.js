@@ -202,6 +202,23 @@
     const close = button('jp-x', '×', 'Dismiss message');
     close.addEventListener('click', () => notice.remove());
     notice.append(close);
+    if (notice.hasAttribute('data-persistent')) return;
+
+    function dismissAfterReading() {
+      if (!notice.isConnected) return;
+      if (notice.matches(':hover, :focus-within')) {
+        setTimeout(dismissAfterReading, 1000);
+        return;
+      }
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        notice.remove();
+        return;
+      }
+      const fade = notice.animate([{ opacity: 1 }, { opacity: 0 }], 180);
+      fade.onfinish = () => notice.remove();
+    }
+
+    setTimeout(dismissAfterReading, 10000);
   });
   document.querySelectorAll('input[type="password"]').forEach((input) => {
     // Skip fields that already have their own show/hide button.

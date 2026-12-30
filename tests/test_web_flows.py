@@ -84,6 +84,23 @@ class WebFlowTests(unittest.TestCase):
         values.update(overrides)
         return values
 
+    def test_settings_save_category_that_is_already_a_related_title(self):
+        self.seed_user()
+        response = self.post("/settings", self.settings_data(
+            family_mode="custom",
+            family_name_0="Machine Learning Engineer",
+            family_titles_0="ML Engineer\nAI Engineer",
+            family_name_1="ai engineer",
+        ))
+        self.assertEqual(response.status_code, 302)
+        prefs = json.loads(self.conn.execute("SELECT preferences_json FROM users WHERE id=1").fetchone()[0])
+        self.assertEqual(prefs["role_families"], [
+            {"family": "Machine Learning Engineer", "aliases": ["ML Engineer", "AI Engineer"]},
+            {"family": "ai engineer", "aliases": ["ai engineer"]},
+        ])
+        with self.client.get("/settings") as page:
+            self.assertIn(b"2 categories", page.data)
+
     def test_pages_link_to_public_jobspresso_favicon(self):
         page = self.client.get('/login')
         self.assertIn("img-src 'self'", page.headers['Content-Security-Policy'].split('; '))
