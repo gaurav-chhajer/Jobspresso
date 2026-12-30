@@ -135,9 +135,17 @@ def register_routes(app, connection, context, now, database, uploads):
     def destination(page):
         return redirect(url_for('admin.page', page=page))
 
-    def company_destination(board_slug):
+    def roster_member(source):
         from backend.ats_board_catalog import ROSTER_SOURCES
-        scope = 'roster' if board_slug.rstrip('/') in ROSTER_SOURCES else 'other'
+        source = (source or '').rstrip('/')
+        if source.startswith('yc-employer-'):
+            source = 'https://www.ycombinator.com/companies/' + source.removeprefix('yc-employer-') + '/jobs'
+        return int(source in ROSTER_SOURCES)
+
+    def company_destination(board_slug, company_id=None):
+        linked = connection().execute('SELECT url FROM ats_board_catalog WHERE company_id=?', (company_id,))
+        scheduled = roster_member(board_slug) or any(roster_member(row['url']) for row in linked)
+        scope = 'roster' if scheduled else 'other'
         return redirect(url_for('admin.page', page='companies', scope=scope))
 
     def mcp_page(token=None):
@@ -308,8 +316,7 @@ def register_routes(app, connection, context, now, database, uploads):
                 key for key, value in career_sources.SOURCES.items() if value[1] == 'blocked'
             })
             placeholders = ','.join('?' for _ in unavailable) or 'NULL'
-            from backend.ats_board_catalog import ROSTER_SOURCES
-            conn.create_function('roster_member',1,lambda url: int((url or '').rstrip('/') in ROSTER_SOURCES))
+            conn.create_function('roster_member', 1, roster_member, deterministic=True)
             classified = f'''WITH company_states AS (
                 SELECT c.*,
                     CASE WHEN i.state='verified' THEN 'success'
@@ -320,7 +327,9 @@ def register_routes(app, connection, context, now, database, uploads):
                     CASE WHEN c.career_source IN ({placeholders}) THEN 1 ELSE 0 END unavailable
                 FROM companies c LEFT JOIN worker_health h ON h.worker='fetch' AND h.company_id=c.id
                 LEFT JOIN ats_board_ingestion i ON i.board_id=c.catalog_board_id
-                WHERE roster_member(c.board_slug)=? AND c.name LIKE ? ESCAPE '\\'
+                WHERE c.name LIKE ? ESCAPE '\\' AND (roster_member(c.board_slug) OR EXISTS (
+                    SELECT 1 FROM ats_board_catalog b WHERE b.company_id=c.id AND roster_member(b.url)
+                ))=?
             ), classified AS (
                 SELECT *, CASE
                     WHEN active=0 OR discovery_only=1 THEN 'off'
@@ -334,7 +343,7 @@ def register_routes(app, connection, context, now, database, uploads):
                     ELSE 'ok' END health
                 FROM company_states
             ) '''
-            parameters = (*unavailable, int(selected['scope'] == 'roster'), store.like_pattern(query),
+            parameters = (*unavailable, store.like_pattern(query), int(selected['scope'] == 'roster'),
                           (stamp - timedelta(minutes=15)).isoformat(), (stamp - timedelta(hours=1)).isoformat())
             data['company_counts'] = dict(conn.execute(classified + '''SELECT COUNT(*) total,
                 COALESCE(SUM(active=1),0) active, COALESCE(SUM(active=0),0) inactive,
@@ -622,6 +631,7 @@ def register_routes(app, connection, context, now, database, uploads):
     @routes.post('/admin/companies/save')
     def company_save():
         slug=request.form.get('board_slug','').strip()
+        cid=None
         try:
             cid=store.integer(request.form.get('company_id','0'),0,2147483647)
             name=request.form.get('name','').strip()
@@ -669,7 +679,7 @@ def register_routes(app, connection, context, now, database, uploads):
             flash('That board already exists or its source configuration is invalid.')
         else:
             flash('Company saved. No external fetch was performed.')
-        return company_destination(slug)
+        return company_destination(slug, cid)
 
     @routes.post('/admin/companies/<int:company_id>/check')
     def company_check(company_id):
@@ -709,7 +719,7 @@ def register_routes(app, connection, context, now, database, uploads):
         with conn:
             audit(conn,g.user['id'],'check_board','company',company_id,now(),result)
         flash(message)
-        return company_destination(company['board_slug'])
+        return company_destination(company['board_slug'], company_id)
 
     @routes.post('/admin/invites/action')
     def invitation_action():

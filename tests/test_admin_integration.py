@@ -138,18 +138,30 @@ class AdminIntegrationTests(unittest.TestCase):
         self.conn.executemany(
             "INSERT INTO companies(name,ats_type,board_slug) VALUES(?,'ashby',?)",
             [('ScopeCo Scheduled', 'https://jobs.ashbyhq.com/astra/'),
+             ('ScopeCo Linked', 'scopeco-linked'),
+             ('ScopeCo YC', 'yc-employer-nectar'),
              ('ScopeCo Other', 'scopeco-other')],
+        )
+        linked_id = self.conn.execute("SELECT id FROM companies WHERE board_slug='scopeco-linked'").fetchone()[0]
+        self.conn.execute(
+            "INSERT INTO ats_board_catalog(platform,company_name,url,source_sha256,imported_at,company_id) "
+            "VALUES('ashby','ScopeCo Linked','https://jobs.ashbyhq.com/bounce',?,?,?)",
+            ('a' * 64, NOW.isoformat(), linked_id),
         )
         self.conn.commit()
         scheduled = self.client.get('/admin/area/companies?q=ScopeCo')
-        self.assertIn(b'Showing 1 of 1 companies', scheduled.data)
+        self.assertIn(b'Showing 3 of 3 companies', scheduled.data)
         self.assertIn(b'ScopeCo Scheduled', scheduled.data)
+        self.assertIn(b'ScopeCo Linked', scheduled.data)
+        self.assertIn(b'ScopeCo YC', scheduled.data)
         self.assertNotIn(b'ScopeCo Other', scheduled.data)
         other = self.client.get('/admin/area/companies?scope=other&q=ScopeCo&reset=1')
         self.assertIn(b'Showing 1 of 1 companies', other.data)
         self.assertIn(b'ScopeCo Other', other.data)
         self.assertNotIn(b'ScopeCo Scheduled', other.data)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM companies WHERE name LIKE 'ScopeCo%'").fetchone()[0], 2)
+        self.assertNotIn(b'ScopeCo Linked', other.data)
+        self.assertNotIn(b'ScopeCo YC', other.data)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM companies WHERE name LIKE 'ScopeCo%'").fetchone()[0], 4)
 
     def test_company_filters_run_before_pagination_and_preserve_totals(self):
         self.conn.executemany("INSERT INTO companies(name,ats_type,board_slug,active) VALUES(?,'lever',?,?)",
