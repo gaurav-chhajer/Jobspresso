@@ -5,7 +5,9 @@ from contextlib import closing
 from io import BytesIO, StringIO
 import json
 import os
+import runpy
 import sqlite3
+import sys
 from subprocess import CompletedProcess
 from pathlib import Path, PurePosixPath
 import tempfile
@@ -24,6 +26,17 @@ RUN = 'b' * 32
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_wsgi_disables_bytecode_before_loading_hosted_application(self):
+        def load_application():
+            self.assertTrue(sys.dont_write_bytecode)
+            return 'hosted app'
+
+        loader = MagicMock(application=load_application)
+        with patch.dict(sys.modules, {'scripts.hosted_release': loader}), \
+                patch.object(sys, 'dont_write_bytecode', False):
+            namespace = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'wsgi.py'))
+        self.assertEqual(namespace['application'], 'hosted app')
+
     def test_cleanup_preserves_active_pending_and_shared_data(self):
         with tempfile.TemporaryDirectory(dir='tests') as directory:
             root = Path(directory).resolve()
