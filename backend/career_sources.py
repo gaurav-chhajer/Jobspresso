@@ -125,7 +125,7 @@ SOURCES = {
     'cengage': ('Cengage Group', 'workday', 'https://cengage.wd5.myworkdayjobs.com'),
     'vgs': ('VGS (Very Good Security)', 'lever', 'https://api.lever.co'),
     'usergems': ('UserGems', 'greenhouse', 'https://boards-api.greenhouse.io'),
-    'abnormal': ('Abnormal AI', 'ashby', 'https://api.ashbyhq.com'),
+    'abnormal': ('Abnormal AI', 'abnormal_careers', 'https://abnormal.ai'),
     'cloudbeds': ('Cloudbeds', 'greenhouse', 'https://boards-api.greenhouse.io'),
     'missionwired': ('MissionWired', 'lever', 'https://api.lever.co'),
     'patreon': ('Patreon', 'ashby', 'https://api.ashbyhq.com'),
@@ -172,7 +172,7 @@ BOARD_SLUGS = {'instrumentl': 'Instrumentl', 'sourcegraph': 'sourcegraph91',
                'automattic': 'automatticcareers', 'smartworking': 'smart-working-solutions',
                'sprinto': 'Sprinto', 'weekday': 'weekdayworks', 'ocrolus': 'ocrolusinc',
                'renaissance': 'renaissancelearning-nam', 'vgs': 'verygoodsecurity',
-               'abnormal': 'Abnormal.ai', 'missionwired': 'MissionWired',
+               'missionwired': 'MissionWired',
                'schneidergeospatial': 'schneidergis', 'himsandhers': 'hims-and-hers',
                'two_dots': 'two-dots'}
 WORKDAY = {'synechron': ('synechron', 'SynechronCareers'), 'hotstar': ('jiostar', 'JioStar'), 'bofa': ('ghr', 'lateral-us'),
@@ -802,6 +802,35 @@ def _listings(feed, rows=None, *, allow_count_changes=False, workday_facets=None
     pwc_placeholders, pwc_placeholder_limit = 0, None
     pwc_placeholder_ids = set()
     slug = BOARD_SLUGS.get(key, key)
+    if kind == 'abnormal_careers':
+        text = feed.request('/careers/open-roles')
+        decoder = json.JSONDecoder()
+        chunks = []
+        for marker in re.finditer(r'self\.__next_f\.push\(\[1,', text):
+            value, _ = decoder.raw_decode(text[marker.end():])
+            if isinstance(value, str):
+                chunks.append(value)
+        payload = ''.join(chunks)
+        markers = list(re.finditer(r'"jobs":(?=\[\{)', payload))
+        if len(markers) != 1:
+            raise ValueError('Abnormal AI official listing data is missing or ambiguous')
+        items, _ = decoder.raw_decode(payload[markers[0].end():])
+        paths = {attrs['href'] for attrs, _ in Page(text).links
+                 if re.fullmatch(r'/careers/jobs/[0-9a-f-]{36}', attrs['href'])}
+        if not items or len(items) > MAX_LISTINGS:
+            raise ValueError('Abnormal AI listing count is invalid')
+        pending = []
+        for item in items:
+            identifier = item['id']
+            path = '/careers/jobs/' + identifier
+            if path not in paths:
+                raise ValueError('Abnormal AI job is missing its official posting link')
+            pending.append(job(key, identifier, item['title'], item['location'], origin + path,
+                               version=item.get('updatedAt', ''), department=item.get('departmentName')))
+        if len(paths) != len(pending) or len({row['external_id'] for row in pending}) != len(pending):
+            raise ValueError('Abnormal AI listing coverage could not be confirmed')
+        rows.extend(pending)
+        return rows
     if kind == 'automattic':
         text = feed.request('/work-with-us/jobs/')
         markers = list(re.finditer(r'\bconst ghJobsData\s*=\s*', text))
@@ -1815,6 +1844,16 @@ def prepare_job(job_row, deadline=None):
             location = result.get('location')
             description = ''.join(Description(text, job_class='jobdesciption').parts)
             employment = raw.get('employmentType')
+        elif kind == 'abnormal_careers':
+            path = '/careers/jobs/' + result['external_id']
+            if not re.fullmatch(r'/careers/jobs/[0-9a-f-]{36}', path) or result['url'] != feed.origin + path:
+                raise ValueError('Invalid Abnormal AI posting identity')
+            text = feed.request(path)
+            canonical = [attrs.get('href') for attrs in Page(text).attributes if attrs.get('rel') == 'canonical']
+            if canonical != [result['url']]:
+                raise ValueError('Abnormal AI posting identity changed')
+            description = ''.join(Description(text, job_class='leading-[1.8]').parts)
+            title, location, employment = result['title'], result.get('location'), None
         elif kind in ('saphtml', 'sap'):
             description = ''.join(Description(feed.request(result['url'])).parts)
             title, location = result['title'], result.get('location')

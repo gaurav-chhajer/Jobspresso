@@ -518,7 +518,7 @@ class CareerSourceTests(unittest.TestCase):
             'cengage': ('workday', 'cengage'),
             'vgs': ('lever', 'verygoodsecurity'),
             'usergems': ('greenhouse', 'usergems'),
-            'abnormal': ('ashby', 'Abnormal.ai'),
+            'abnormal': ('abnormal_careers', 'abnormal'),
             'cloudbeds': ('greenhouse', 'cloudbeds'),
             'missionwired': ('lever', 'MissionWired'),
             'patreon': ('ashby', 'patreon'),
