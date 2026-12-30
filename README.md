@@ -453,17 +453,15 @@ queue's title shortlist, avoiding reads of full posting payloads at that stage.
 Back up the database before applying it with the existing migration command.
 The index preserves postings, scores, and matching eligibility rules.
 
-Set `TAVILY_API_KEY`, `TAVILY_API_KEY_2`, and optionally `TAVILY_API_KEY_3` in the
-worker computer's private `.env` to enable Tavily alongside the existing ATS/company
-fetches. Blank slots are skipped; if all are blank, Tavily is disabled. The worker
+Scheduled production fetching uses the company roster. Broad discovery remains
+available through manual cloud-worker runs. Set `TAVILY_API_KEY`,
+`TAVILY_API_KEY_2`, and optionally `TAVILY_API_KEY_3` in the manual worker's process
+environment to enable Tavily. Blank slots are skipped. The worker
 selects the first configured key with monthly credit remaining, charging its slot
 in the hosted database before the request. Each key must have an independent
 1,000-credit allowance. Keep configured keys in the same order and do not replace
 them mid-month: accounting belongs to persistent slots, not secret key values.
 Restarts retain usage. Failed requests remain charged and are not replayed.
-The existing `scripts.start_hosted_worker` launcher loads this
-configuration; restart that worker after configuration/code changes. Direct module
-commands use process environment variables.
 
 Selecting **Any available company** enables broad discovery for that account.
 Each query contains only one title alias from its current resume-supported role

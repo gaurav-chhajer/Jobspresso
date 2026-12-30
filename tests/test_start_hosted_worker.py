@@ -248,9 +248,12 @@ class QueuedWorkerTests(unittest.TestCase):
         stop.is_set.return_value = False
         stop.wait.return_value = True
         with patch.object(watch_hosted_jobs.fetch_recovery, 'run_round') as fetch, \
+                patch.object(runner, 'configured_tavily_keys', return_value=('synthetic',)), \
+                patch.object(runner, 'discover_roles') as discovery, \
                 patch.object(watch_hosted_jobs.time, 'monotonic', side_effect=[100, 120]):
             self.assertEqual(watch_hosted_jobs._fetch_loop('client', stop), 0)
         fetch.assert_called_once_with('client', 100 + runner.MATCHING_SECONDS, stop, slots=None, roster_only=True)
+        discovery.assert_not_called()
         stop.wait.assert_called_once_with(40)
 
     def test_catalog_failure_keeps_recovery_scheduler_alive(self):
