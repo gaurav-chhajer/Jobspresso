@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from flask import request
 
-from backend import ats_board_catalog, pipeline_skeleton as pipeline, role_titles, store
+from backend import ats_board_catalog, hosted_storage, pipeline_skeleton as pipeline, role_titles, store
 from scripts import run_pipeline
 
 PAGE_SIZE = 100
@@ -21,7 +21,7 @@ ERROR_CODES = frozenset(('', 'network_error','http_error','source_invalid','conf
                          'coverage_incomplete','capacity_exceeded'))
 
 
-class CatalogStorageFull(ValueError):
+class CatalogStorageFull(hosted_storage.StorageFull):
     """Retain local durable work rather than exhausting hosted SQLite storage."""
 
 
@@ -43,8 +43,7 @@ def guard_storage(conn, company_id, jobs):
     for job in jobs:
         raw=job['raw_json']
         if (raw.get('catalog_platform')!=board['platform'] or raw.get('catalog_board_url')!=board['url'] or
-                not isinstance(raw.get('descriptionHtml'),str) or not raw['descriptionHtml'].strip() or
-                len(raw['descriptionHtml'])>250000):
+                not isinstance(raw.get('text_digest'),str)):
             raise ValueError('Catalog job lacks verified board identity or full description')
     total=conn.execute('SELECT coalesce(sum(length(cast(j.raw_json AS BLOB))),0) FROM jobs j JOIN companies c ON c.id=j.company_id WHERE c.catalog_board_id IS NOT NULL').fetchone()[0]
     previous={}

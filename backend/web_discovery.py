@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from flask import current_app
 
-from backend import matching_tasks, pipeline_skeleton as pipeline, role_titles, tavily_search
+from backend import job_text, matching_tasks, pipeline_skeleton as pipeline, role_titles, tavily_search
 
 MONTHLY_CREDITS = 1000
 DAILY_SEARCHES = MONTHLY_CREDITS // 30
@@ -172,6 +172,7 @@ def save_posting(conn, posting, now):
     description = pipeline._clean_description(posting['raw_json']['descriptionHtml'])
     signature = hashlib.sha256(json.dumps([company_id, posting['title'].casefold(),
         posting['location'], re.sub(r'\s+', ' ', description).strip()], ensure_ascii=False).encode()).hexdigest()
+    posting = job_text.slim_job(posting)
     url_job = conn.execute("SELECT id,external_id,raw_json FROM jobs WHERE company_id=? AND rtrim(url,'/')=? ORDER BY id LIMIT 1",
                           (company_id, posting['url'].rstrip('/'))).fetchone()
     same = conn.execute('SELECT job_id FROM discovery_job_signatures WHERE signature=?', (signature,)).fetchone()

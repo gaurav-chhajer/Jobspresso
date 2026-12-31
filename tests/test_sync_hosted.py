@@ -104,11 +104,11 @@ class SyncTests(unittest.TestCase):
         import requests
         scorer, client = MagicMock(), MagicMock()
         def item(number):
-            return dict(user={'id': 1}, job={'id': number}, company_name='Example', fingerprint='a'*64)
+            return dict(user={'id': 1}, job={'id': number, 'raw_json': '{}'}, company_name='Example', fingerprint='a'*64)
         client.call.side_effect = [dict(next=1, job_after=2, items=[item(1),item(2)]),
                                    dict(saved=True), dict(next=None, job_after=0, items=[])]
         with patch.object(sync_hosted.run_similarity.career_sources, 'prepare_job',
-                          side_effect=[requests.HTTPError('private'), {'id':2}]), \
+                          side_effect=[requests.HTTPError('private'), {'id':2, 'raw_json': '{}'}]), \
                 self.assertLogs(sync_hosted.run_similarity.logger):
             self.assertEqual(sync_hosted.run_similarity.score_pending(client,time.monotonic()+300,scorer),1)
         scorer.score.assert_called_once()

@@ -17,7 +17,7 @@ import requests
 from backend import ats_board_catalog, catalog_sources, pipeline_skeleton as pipeline, role_titles
 from backend.catalog_ingestion import BOARD_BATCH_SIZE, MAX_PROFILES
 from backend.job_ingestion import observation_batches
-from scripts import fetch_recovery, run_cloud_worker as worker
+from scripts import fetch_recovery, job_text_cache, run_cloud_worker as worker
 
 logger=logging.getLogger(__name__)
 STATE_PATH=Path(__file__).resolve().parents[1]/'data/catalog_recovery.db'
@@ -450,11 +450,12 @@ def accept(conn,client,row,result,profile_hash,deadline,stop,activated=None,repo
         raise ValueError('Cached posting no longer active, full detail refresh required')
     hashes = {identity:previous_hashes[identity] for identity in reused}
     changed = []
-    for job in result['jobs']:
+    # Unchanged postings are not uploaded again, but scoring still needs their text.
+    for job,transfer in zip(result['jobs'],job_text_cache.store_and_slim(result['jobs'])):
         identity = job['external_id']
         digest = hashlib.sha256(fetch_recovery.encode(job).encode()).hexdigest()
         if identity not in active or previous_hashes.get(identity)!=digest:
-            changed.append(job)
+            changed.append(transfer)
         if len(hashes)<500:
             hashes[identity]=digest
     serialized = None

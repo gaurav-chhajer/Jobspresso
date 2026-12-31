@@ -3,8 +3,12 @@
 import logging
 import time
 
+import requests
+
+from backend import career_sources, pipeline_skeleton as pipeline
 from backend.job_relevance import MODEL_VERSION, TOP_K
 from backend.qwen_relevance import Reranker, ROOT
+from scripts import job_text_cache
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +49,10 @@ def rerank_pending(client, reranker, deadline):
                     raise TimeoutError('Relevance inference budget reached')
                 if (not isinstance(item, dict) or type(item.get('job_id')) is not int or item['job_id'] <= 0):
                     raise ValueError('Invalid relevance pair')
-                results.append(dict(job_id=item['job_id'], score=reranker.score(work['resume'], item['title'], item['description'])))
-            except (ValueError, RuntimeError, TimeoutError, KeyError, TypeError):
+                prepared = career_sources.prepare_job(job_text_cache.hydrate(item['job']), deadline - 30)
+                description = pipeline.extract_job_description(prepared)
+                results.append(dict(job_id=item['job_id'], score=reranker.score(work['resume'], item['title'], description)))
+            except (requests.RequestException, ValueError, RuntimeError, TimeoutError, KeyError, TypeError):
                 logger.error('Relevance inference failed: user_id=%s; task stopped', next_user)
                 publish(True)
                 return 1
@@ -61,6 +67,7 @@ def main():
     from scripts.run_pipeline import exclusive_cycle
     from contextlib import closing
     load_hosted_environment(ROOT / '.env')
+    job_text_cache.configure(ROOT / 'data')
     deadline = time.monotonic() + 3600
     with exclusive_cycle(ROOT / 'data/relevance-worker.lock'), closing(HostedClient()) as client:
         model = Reranker()  # Fail before remote work if the local artifact is unavailable.

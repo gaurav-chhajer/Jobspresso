@@ -6,7 +6,7 @@ from datetime import datetime
 import requests
 from flask import current_app, g, jsonify, render_template, request, url_for
 
-from backend import reach_out_billing, reach_out_packs, recruiter_ai, store
+from backend import job_text, reach_out_billing, reach_out_packs, recruiter_ai, store
 from backend.contact_discovery import SEARCH_FAILURE_MESSAGES, SEARCH_LEASE, hiring_role, usable_person_address
 
 
@@ -176,13 +176,17 @@ def register_routes(routes, connection, context, now, audit):
         from backend.pipeline_skeleton import extract_job_description
         conn = connection()
         user_id = g.user['id']
+        try:
+            described = job_text.for_action(conn, dict(job))
+        except job_text.JobTextUnavailable as error:
+            return jsonify(error=str(error)), 503
         with conn:
             conn.execute('BEGIN IMMEDIATE')
             stamp = now()
             audit(conn, user_id, 'reach_out_draft', 'job', job_id, stamp, 'requested')
             use_id = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
         try:
-            description = extract_job_description(dict(job))
+            description = extract_job_description(described)
             schema = recruiter_ai.object_schema({'subject': recruiter_ai.STRING, 'body': recruiter_ai.STRING})
             value = recruiter_ai.generate(
                 'Write a concise professional outreach email from the applicant to the named contact. '

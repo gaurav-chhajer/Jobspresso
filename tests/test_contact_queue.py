@@ -108,7 +108,7 @@ class ContactQueueTests(unittest.TestCase):
 
 class ContactWorkerTests(unittest.TestCase):
     def test_existing_startup_owns_and_stops_contact_thread(self):
-        from scripts import start_hosted_worker, watch_hosted_jobs
+        from scripts import start_hosted_worker, watch_hosted_jobs, worker_services
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / 'data').mkdir()
@@ -117,6 +117,7 @@ class ContactWorkerTests(unittest.TestCase):
             with patch.dict(os.environ, {'PROSPEO_API_KEY': 'private-fixture'}), \
                     patch.object(start_hosted_worker, 'PROJECT_ROOT', root), \
                     patch.object(start_hosted_worker, 'load_hosted_environment'), \
+                    patch.object(worker_services, 'start'), \
                     patch.object(start_hosted_worker.threading, 'Thread', return_value=thread) as constructor, \
                     patch.object(watch_hosted_jobs, 'main', return_value=0):
                 self.assertEqual(start_hosted_worker.main(), 0)

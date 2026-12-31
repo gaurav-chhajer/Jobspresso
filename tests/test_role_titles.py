@@ -524,7 +524,8 @@ class ProfileEndpointTests(unittest.TestCase):
             title='Application Programmer', location='Remote', description='<p>Python required</p>', title_gate=True))
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json['eligible'])
-        data = dict(user_id=1, job_id=1, fingerprint=response.json['fingerprint'], result=test_evaluation.sample_result())
+        data = dict(user_id=1, job_id=1, fingerprint=response.json['fingerprint'], result=test_evaluation.sample_result(),
+                    text_parts=dict(descriptionHtml='<p>Python required</p>'))
         self.assertEqual(self.call('score', data).json, dict(saved=True))
 
     def test_end_to_end_worker_generates_once_then_scores_only_matching_title(self):

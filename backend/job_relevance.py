@@ -221,8 +221,8 @@ def register_worker(routes, connection):
             for item in state['items'][:TOP_K]:
                 if item['relevance_score'] is None:
                     job = conn.execute('SELECT * FROM jobs WHERE id=?', (item['job_id'],)).fetchone()
-                    items.append(dict(job_id=item['job_id'], title=job['title'],
-                                      description=pipeline.extract_job_description(job)))
+                    # The PC supplies the posting text from its own cache.
+                    items.append(dict(job_id=item['job_id'], title=job['title'], job=dict(job)))
             payload = dict(user_id=user['id'], resume=user['resume_text'], token=token,
                            fingerprint=state['fingerprint'], model_version=MODEL_VERSION, items=items)
             if len(json.dumps(payload).encode()) > cloud_worker.MAX_BODY_BYTES - 1024:

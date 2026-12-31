@@ -25,6 +25,8 @@ def main():
     root_logger.addHandler(handler)
     contact_stop = threading.Event()
     contact_thread = None
+    services = cache = None
+    status = 1
     try:
         load_hosted_environment(PROJECT_ROOT / ".env")
         # Explicitly configured provider key slots must replace stale inherited values.
@@ -34,7 +36,9 @@ def main():
                      'TAVILY_API_KEY','TAVILY_API_KEY_2','TAVILY_API_KEY_3','PROSPEO_API_KEY'):
             if name in private_values:
                 os.environ[name]=private_values[name] or ''
-        from scripts import watch_hosted_jobs
+        from scripts import job_text_cache as cache, watch_hosted_jobs, worker_services
+        cache.configure(PROJECT_ROOT / 'data')
+        services = worker_services.start(PROJECT_ROOT / 'data')
         if os.environ.get('PROSPEO_API_KEY', '').strip():
             from scripts import run_contact_worker
             contact_thread = threading.Thread(target=run_contact_worker.run, args=(contact_stop,),
@@ -52,6 +56,10 @@ def main():
         return 1
     finally:
         contact_stop.set()
+        if services is not None:
+            services.finish(status)
+        if cache is not None:
+            cache.configure(None)
         if contact_thread is not None:
             contact_thread.join(timeout=240)
             if contact_thread.is_alive():

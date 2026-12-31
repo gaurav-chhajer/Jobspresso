@@ -16,7 +16,7 @@ import requests
 
 from backend import career_sources
 from backend.job_ingestion import deduplicate, mode_for_source, observation_batches
-from scripts import run_cloud_worker as worker
+from scripts import job_text_cache, run_cloud_worker as worker
 
 logger = logging.getLogger(__name__)
 STATE_PATH = Path(__file__).resolve().parents[1] / 'data' / 'feed_recovery.db'
@@ -128,7 +128,7 @@ def prepare(company, deadline, stop):
         jobs = (career_sources.fetch(source, deadline - 120, require_complete=True, stop=stop) if source else
                 worker._download_company(company, deadline, stop))
     mode = mode_for_source(source)
-    jobs = deduplicate(jobs, mode)
+    jobs = job_text_cache.store_and_slim(deduplicate(jobs, mode))
     envelope = dict(company_id=company['id'], fingerprint=company['fingerprint'], mode=mode)
     endpoint = 'observations' if source in ADDITIVE_RECONCILIATION_SOURCES else 'snapshot'
     # Reserve room for transfer identity before enforcing existing request limits.

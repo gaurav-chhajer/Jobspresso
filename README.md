@@ -453,17 +453,15 @@ queue's title shortlist, avoiding reads of full posting payloads at that stage.
 Back up the database before applying it with the existing migration command.
 The index preserves postings, scores, and matching eligibility rules.
 
-Set `TAVILY_API_KEY`, `TAVILY_API_KEY_2`, and optionally `TAVILY_API_KEY_3` in the
-worker computer's private `.env` to enable Tavily alongside the existing ATS/company
-fetches. Blank slots are skipped; if all are blank, Tavily is disabled. The worker
+Scheduled production fetching uses the company roster. Broad discovery remains
+available through manual cloud-worker runs. Set `TAVILY_API_KEY`,
+`TAVILY_API_KEY_2`, and optionally `TAVILY_API_KEY_3` in the manual worker's process
+environment to enable Tavily. Blank slots are skipped. The worker
 selects the first configured key with monthly credit remaining, charging its slot
 in the hosted database before the request. Each key must have an independent
 1,000-credit allowance. Keep configured keys in the same order and do not replace
 them mid-month: accounting belongs to persistent slots, not secret key values.
 Restarts retain usage. Failed requests remain charged and are not replayed.
-The existing `scripts.start_hosted_worker` launcher loads this
-configuration; restart that worker after configuration/code changes. Direct module
-commands use process environment variables.
 
 Selecting **Any available company** enables broad discovery for that account.
 Each query contains only one title alias from its current resume-supported role
@@ -2225,3 +2223,30 @@ release process. Hosted checkout uses `LIVE_RAZORPAY_KEY_ID` and
 `LIVE_RAZORPAY_KEY_SECRET` from the private environment. Local checkout
 uses the Razorpay test keys. Confirmed payments appear at `/admin/tips`
 after the contributor checks payment status in Support.
+
+## Job text, storage limits and failure emails
+
+The hosted database never keeps job descriptions. The worker PC fetches them, uses
+them for scoring and keeps a compressed copy in `data/job_text_cache.db` (500 MB at
+most, least recently used removed first). Deleting that file is safe: it refills as
+sources refresh. The server stores a digest of each description plus the India
+eligibility and stipend facts its filters need. A resume, outreach or review action
+that needs the text asks the PC for it; the answer expires after an hour.
+
+New jobs are refused with HTTP 507 when the database holds 350 MB, before the hosting
+quota can take the site down. The PC keeps refused work and retries. Closed jobs older
+than 30 days are removed unless a score, application or other record refers to them.
+
+Set `ALERT_EMAIL`, `DIGEST_FROM_EMAIL` and `GMAIL_APP_PASSWORD` in the worker PC's
+private `.env` to receive failure emails: storage filling, site errors, a stopped or
+failing agent, paused match emails, or a nearly full PC disk. A problem sends one
+email when it starts, a daily reminder and one when it ends. The **Monitor
+production** workflow covers what the PC cannot report itself (a broken site, a PC
+that is off, expiring hosting) and needs the same three values as Actions secrets.
+
+Deploy the server and restart the PC worker from the same revision. To shrink an
+existing database, work on a verified downloaded copy; the source is never changed:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m scripts.shrink_job_text source.db smaller.db
+```

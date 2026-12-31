@@ -12,7 +12,7 @@ from pathlib import Path
 import requests
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 
-from backend import accounts, ats_board_catalog, career_sources, hosting, matching_tasks, pipeline_skeleton as pipeline, store
+from backend import accounts, ats_board_catalog, career_sources, hosting, job_text, matching_tasks, pipeline_skeleton as pipeline, store
 
 PAGES = (('overview', 'Overview'), ('queue', 'Matching queue'), ('email', 'Email and delivery'),
          ('quotas', 'Quotas'), ('users', 'Users'), ('invites', 'Invitations'),
@@ -548,7 +548,10 @@ def register_routes(app, connection, context, now, database, uploads):
             WHERE s.id=? AND s.is_stale=0 AND u.active=1""", (score_id,)).fetchone()
         if row is None:
             return 'Current score unavailable.', 404
-        description = pipeline.extract_job_description(row)
+        try:
+            description = pipeline.extract_job_description(job_text.for_action(conn, row))
+        except job_text.JobTextUnavailable as error:
+            return str(error), 503
         excerpt = '\n'.join(line for line in row['resume_text'].splitlines()
                             if '@' not in line)[0:4000]
         if not description.strip() or not excerpt.strip():

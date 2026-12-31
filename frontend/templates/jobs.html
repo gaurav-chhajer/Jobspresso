@@ -148,6 +148,6 @@
 <details class="jd-fold"><summary>Evidence supporting matches</summary>{% for entry in evaluation.matched_requirements %}<p>{{ entry.requirement }}<br>JD: <q>{{ entry.jd_evidence }}</q><br>Resume: <q>{{ entry.resume_evidence }}</q></p>{% else %}<p>No supporting matches recorded.</p>{% endfor %}</details>
 {% else %}<p class="sub">Legacy score; the new rubric breakdown is unavailable until this job is rescored.</p>{% endif %}
 {% endif %}
-<details class="jd-fold"><summary>Full job description</summary><div class="description">{{ selected.description }}</div></details>
+{% if selected.description %}<details class="jd-fold"><summary>Full job description</summary><div class="description">{{ selected.description }}</div></details>{% else %}<p class="sub">Read the full job description on the original posting.</p>{% endif %}
 {% else %}<div class="jd-empty"><h2>Select a match</h2><p class="sub">Its score, skills, gaps, and full description will appear here.</p></div>{% endif %}</div></div>
 {% endif %}{% endblock %}

@@ -14,7 +14,7 @@ from pathlib import Path
 from flask import Flask, flash, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
 
-from backend import accounts, admin, automatic_matching, cloud_worker, email_unsubscribe, feedback, google_accounts, groq_limits, hosting, matching_tasks, resumes, scoring_feedback, store, tracker_analytics, workflow_monitor
+from backend import accounts, admin, automatic_matching, cloud_worker, email_unsubscribe, feedback, google_accounts, groq_limits, hosting, job_text, matching_tasks, resumes, scoring_feedback, store, tracker_analytics, workflow_monitor
 from backend import reach_out_billing, reach_out_packs
 from backend.pipeline_skeleton import GROQ_API_KEY, extract_job_description, get_unsent_top_matches
 
@@ -447,6 +447,8 @@ def create_app(database_path=None, upload_dir=None):
                     data["selected"]["score_feedback_rating"] = vote["rating"] if vote else None
                 try:
                     data["selected"]["description"] = extract_job_description(data["selected"])
+                except job_text.JobTextUnavailable:
+                    data["selected"]["description"] = None
                 except ValueError:
                     application.logger.warning("Job description unavailable (job_id=%s)", data["selected"]["job_id"])
                     data["selected"]["description"] = "The saved posting has no usable description. Read the source posting before applying."
@@ -496,8 +498,10 @@ def create_app(database_path=None, upload_dir=None):
         job = dict(row)
         from backend.resume_improvement import ResumeImprovementError, improve_resume
         try:
-            description = extract_job_description(row)
+            description = extract_job_description(job_text.for_action(connection(), row))
             draft = improve_resume(resume_text, job["title"], job["company_name"], description)
+        except job_text.JobTextUnavailable as error:
+            return resume_draft_page(job, None, str(error), 503)
         except ValueError as error:
             return resume_draft_page(job, None, str(error), 400)
         except ResumeImprovementError as error:

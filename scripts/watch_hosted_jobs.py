@@ -14,7 +14,7 @@ import requests
 from backend.groq_limits import CooldownPending, QuotaState
 
 from scripts import run_cloud_worker as worker
-from scripts import fetch_recovery
+from scripts import fetch_recovery, job_text_cache
 from scripts.run_pipeline import exclusive_cycle
 
 logger = logging.getLogger(__name__)
@@ -115,17 +115,8 @@ class _QueuedClient:
 
 
 def _fetch_loop(client, stop, slots=None):
-    next_discovery = 0
     while not stop.is_set():
         started = time.monotonic()
-        if started >= next_discovery:
-            next_discovery = started + CHECK_INTERVAL_SECONDS
-            keys = worker.configured_tavily_keys()
-            if keys:
-                try:
-                    worker.discover_roles(client, keys, started + worker.TAVILY_CYCLE_SECONDS, stop)
-                except (requests.RequestException, RuntimeError, ValueError, KeyError, TypeError) as error:
-                    logger.error('Web discovery stopped: error=%s; direct feed recovery continues', type(error).__name__)
         try:
             fetch_recovery.run_round(client, started + worker.MATCHING_SECONDS, stop,
                                      slots=slots, roster_only=True)
@@ -376,4 +367,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    job_text_cache.configure(LOCK_PATH.parent)
     raise SystemExit(main())

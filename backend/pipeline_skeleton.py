@@ -28,7 +28,7 @@ from itertools import islice
 from html import escape, unescape
 from html.parser import HTMLParser
 from datetime import datetime, timezone
-from backend import matching_tasks
+from backend import job_text, matching_tasks
 from backend.pii_redaction import redact_resume
 from backend.evaluation import validate_evaluation, RUBRIC_VERSION
 from backend.hosting import site_origin
@@ -285,21 +285,26 @@ def upsert_jobs(conn, company_id, fetched_jobs, *, additive=False, commit=True):
             if previous and incoming.get("career_source"):
                 saved = json.loads(previous[1] or '{}')
                 description = saved.pop('descriptionHtml', None)
+                summary = {key: saved.pop(key) for key in job_text.DERIVED_KEYS if key in saved}
                 title = saved.pop('resolved_title', None)
                 location = saved.pop('resolved_location', None)
                 employment = saved.get('employmentType')
                 if 'employmentType' not in incoming:
                     saved.pop('employmentType', None)
-                if saved == incoming and description:
-                    incoming['descriptionHtml'] = description
+                if saved == incoming and (description or summary):
+                    if description:
+                        incoming['descriptionHtml'] = description
                     if employment:
                         incoming['employmentType'] = employment
                     if title:
                         incoming['resolved_title'], incoming['resolved_location'] = title, location
                         job['title'], job['location'] = title, location
+                    incoming.update(summary)
                     job['raw_json'] = incoming
             raw_json = json.dumps(incoming)
-            listing_changed = (previous is None or not previous[2] or previous[1] != raw_json or
+            # Key order can differ after detail text is replaced by its summary.
+            raw_changed = previous is not None and previous[1] != raw_json and json.loads(previous[1] or '{}') != incoming
+            listing_changed = (previous is None or not previous[2] or raw_changed or
                                tuple(previous[3:]) != (job['title'], job.get('location'), job.get('department'), job.get('url')))
             if listing_changed:
                 changed.append(job['external_id'])
@@ -417,15 +422,22 @@ def _meets_min_stipend(job, min_stipend):
     """
     if not min_stipend:
         return True
-    raw_text = job["raw_json"] or ""
+    raw = job_text.load(job["raw_json"])
+    amount = (raw.get("text_stipend") if "text_digest" in raw else
+              advertised_stipend(job["raw_json"] or ""))
+    return amount is None or amount >= min_stipend
+
+
+def advertised_stipend(raw_text):
+    """The first rupee figure in a posting, or None when it shows no usable one."""
     match = _STIPEND_PATTERN.search(raw_text)
     if not match:
-        return True
+        return None
     try:
         amount = int(match.group(1).replace(",", ""))
     except ValueError:
-        return True
-    return amount >= min_stipend
+        return None
+    return amount if amount <= 10**15 else None
 
 
 def account_filtering_user(conn, user_row):
@@ -448,6 +460,8 @@ def _admin_india_job_eligible(job):
     raw = json.loads(job['raw_json'] or '{}')
     if not isinstance(raw, dict):
         raise ValueError('Stored job JSON must be an object')
+    if 'text_digest' in raw:
+        return raw['text_india']
     parts = [_clean_description(raw.get(key)) for key in
              ('descriptionPlain', 'descriptionBodyPlain', 'openingPlain', 'additionalPlain')]
     parts.extend(_clean_description(raw.get(key), html=True) for key in
@@ -483,6 +497,7 @@ def matching_work_batch(conn, user, profile, limit, *, skip_deferred=False):
     titles = conn.execute("""
         SELECT j.id,j.title,CASE WHEN json_valid(j.raw_json) THEN
             CASE WHEN COALESCE(
+                json_extract(j.raw_json, '$.text_digest'),
                 NULLIF(trim(json_extract(j.raw_json, '$.descriptionHtml')), ''),
                 NULLIF(trim(json_extract(j.raw_json, '$.content')), ''),
                 NULLIF(trim(json_extract(j.raw_json, '$.descriptionPlain')), ''),
@@ -637,6 +652,8 @@ def extract_job_description(job_row):
         raise ValueError("Cannot score job: invalid stored job JSON") from exc
     if not isinstance(raw, dict):
         raise ValueError("Cannot score job: expected a job JSON object")
+    if "text_digest" in raw and not job_text.parts(raw):
+        raise job_text.JobTextUnavailable("The full job description is not stored. Open the original posting.")
     if raw.get("career_source") == "google":
         from backend.career_sources import validate_google_description
         validate_google_description(raw.get("descriptionHtml"))

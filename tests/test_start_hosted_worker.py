@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from scripts import start_hosted_worker, watch_hosted_jobs
+from scripts import job_text_cache, start_hosted_worker, watch_hosted_jobs, worker_services
 from scripts import run_cloud_worker as runner
 from tests import test_cloud_worker, test_evaluation
 
@@ -148,6 +148,9 @@ class StartupWorkerTests(unittest.TestCase):
         telemetry = patch.object(runner, 'report_health')
         telemetry.start()
         self.addCleanup(telemetry.stop)
+        services = patch.object(worker_services, 'start')
+        self.services = services.start()
+        self.addCleanup(services.stop)
 
     def test_loads_environment_before_full_worker_and_preserves_exit_status(self):
         for status in (0, 1, 130):
@@ -168,6 +171,9 @@ class StartupWorkerTests(unittest.TestCase):
                 self.assertIn('result_code=' + str(status), (root / 'data' / 'hosted_worker.log').read_text())
                 self.assertEqual(logging.getLogger().handlers, handlers_before)
                 self.assertEqual(logging.getLogger().level, level_before)
+                self.services.assert_called_with(root / 'data')
+                self.services.return_value.finish.assert_called_with(status)
+                self.assertFalse(job_text_cache.enabled())
 
     def test_rotated_private_keys_replace_inherited_slots(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
@@ -355,7 +361,7 @@ class QueuedWorkerTests(unittest.TestCase):
 
     def test_unavailable_candidate_does_not_abort_queue_batch(self):
         client,pool=MagicMock(),MagicMock()
-        client.call.side_effect=[dict(next=1,items=[dict(user=dict(id=1,resume_text='fixture'),job=dict(id=1),company_name='fixture',fingerprint='a'*64)]),dict(saved=True),dict(next=None,items=[])]
+        client.call.side_effect=[dict(next=1,items=[dict(user=dict(id=1,resume_text='fixture'),job=dict(id=1,raw_json='{}'),company_name='fixture',fingerprint='a'*64)]),dict(saved=True),dict(next=None,items=[])]
         with patch.object(runner.time,'monotonic',return_value=0), patch.object(runner.career_sources,'prepare_job',side_effect=requests.HTTPError()):
             self.assertEqual(runner._score_pending(client,1000,pool,stop=threading.Event()),0)
         pool.score.assert_not_called()
@@ -741,6 +747,7 @@ class DurableQueueTests(unittest.TestCase):
             external_id='queued', title='Software Engineer', location='Remote',
             url='https://example.test/apply', raw_json={'descriptionPlain': 'Python and SQL'})])
         self.assertEqual(self.call('snapshot', snapshot), {'saved': 1})
+        job_text_cache.put([{'descriptionPlain': 'Python and SQL'}])  # Filled while fetching.
         queued_id = self.conn.execute("SELECT id FROM jobs WHERE external_id='queued'").fetchone()[0]
         # A new HTTP client models a restarted worker: all work comes from SQLite.
         self.client = self.app.test_client()

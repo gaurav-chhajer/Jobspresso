@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, request
 
-from backend import match_reminders, matching_tasks, pipeline_skeleton as pipeline, role_titles, similarity, store
+from backend import hosted_storage, job_text, match_reminders, matching_tasks, pipeline_skeleton as pipeline, role_titles, similarity, store
 from backend.evaluation import validate_evaluation
 from backend import groq_limits as groq_limits_module
 from scripts import run_pipeline
@@ -164,6 +164,11 @@ def register_routes(application, connection, database):
         current_app.logger.warning("Cloud worker rejected invalid input")
         return {"error": "Invalid worker input"}, 400
 
+    @routes.errorhandler(hosted_storage.StorageFull)
+    def storage_full(error):
+        current_app.logger.error("Hosted storage limit reached; worker data refused")
+        return {"error": "Hosted storage limit reached; local work retained"}, 507
+
     @routes.errorhandler(RuntimeError)
     def unavailable(error):
         current_app.logger.error("Cloud worker operation unavailable")
@@ -253,6 +258,19 @@ def register_routes(application, connection, database):
         if roster:
             payload['roster'] = True
         return payload
+
+    @routes.get('/status')
+    def status():
+        return hosted_storage.status(connection(), database)
+
+    @routes.post('/maintenance')
+    def maintenance():
+        if body():
+            raise ValueError('Maintenance request must be empty')
+        with run_pipeline.exclusive_cycle(Path(database).parent / 'pipeline.lock'):
+            removed = hosted_storage.purge_closed(connection(), datetime.now(timezone.utc))
+        current_app.logger.info('Closed job retention: removed=%s', removed)
+        return {'removed': removed, 'more': removed == hosted_storage.PURGE_BATCH}
 
     @routes.post('/health')
     def health():
@@ -471,7 +489,9 @@ def register_routes(application, connection, database):
                 raise ValueError('Ingestion mode does not match company configuration')
             if mode == 'snapshot' and len(seen) != len(jobs):
                 raise ValueError('Duplicate snapshot jobs')
-            jobs = deduplicate(jobs, mode)
+            # The limit follows receipt checks, so an already saved transfer still acknowledges.
+            hosted_storage.require_capacity(conn)
+            jobs = [job_text.slim_job(job) for job in deduplicate(jobs, mode)]
             from backend.catalog_ingestion import guard_storage
             guard_storage(conn, company_id, jobs)
             pipeline.upsert_jobs(conn, company_id, jobs, additive=additive, commit=False)
@@ -729,7 +749,9 @@ def register_routes(application, connection, database):
                 return {"error": "Subscription changed; result discarded"}, 409
             if not pipeline.filter_jobs_for_user([job], pipeline.account_filtering_user(conn, user)):
                 return {"error": "Job is no longer eligible"}, 409
-            value = similarity.validate_result(data.get("result"), user["resume_text"], pipeline.extract_job_description(job))
+            evaluated = job_text.supplied(job, data.get("text_parts"))
+            value = similarity.validate_result(data.get("result"), user["resume_text"],
+                                               pipeline.extract_job_description(evaluated))
             conn.execute("""INSERT INTO local_similarity(user_id,job_id,resume_hash,job_hash,preferences_hash,
                 model_revision,scoring_version,cosine,skill_overlap,rank_score,matched_skills,jd_skills_not_mentioned,updated_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,job_id) DO UPDATE SET
@@ -758,6 +780,8 @@ def register_routes(application, connection, database):
                 if not isinstance(item,dict):
                     raise ValueError('Invalid score item')
                 result=save_one_score(item)
+            except hosted_storage.StorageFull:
+                raise
             except ValueError:
                 results.append({'status':400})
                 continue
@@ -771,6 +795,7 @@ def register_routes(application, connection, database):
         conn = connection()
         with run_pipeline.exclusive_cycle(Path(database).parent / "pipeline.lock"), conn:
             conn.execute("BEGIN IMMEDIATE")
+            hosted_storage.require_capacity(conn, hosted_storage.HARD_LIMIT_BYTES)
             user = eligible_user(conn, user_id)
             job = conn.execute("SELECT * FROM jobs WHERE id=? AND is_active=1", (job_id,)).fetchone()
             if user is None or job is None or data.get("fingerprint") != fingerprint(work_identity(user, job)):
@@ -792,7 +817,8 @@ def register_routes(application, connection, database):
                 from backend.deterministic_scoring import validate_adapted_result
                 result = validate_adapted_result(result)
             else:
-                validate_evaluation(result, user["resume_text"], pipeline.extract_job_description(job))
+                evaluated = job_text.supplied(job, data.get("text_parts"))
+                validate_evaluation(result, user["resume_text"], pipeline.extract_job_description(evaluated))
             pipeline.store_score(conn, job_id, user_id, result)
             # Queue completion belongs to /complete-empty, which scans outside
             # the writer lock and fences concurrent input changes afterwards.
@@ -920,6 +946,8 @@ def register_routes(application, connection, database):
                 raw['employmentType'] = employment
             prepared = dict(job, raw_json=json.dumps(raw), title=title, location=location)
             pipeline.extract_job_description(prepared)
+            # The text was only needed to validate it and to derive the filter facts.
+            prepared['raw_json'] = json.dumps(job_text.slim_raw(raw, location))
             conn.execute('DELETE FROM job_description_cooldowns WHERE job_id=?', (job_id,))
             if prepared != dict(job):
                 conn.execute('UPDATE jobs SET raw_json=?,title=?,location=? WHERE id=?',
@@ -1006,7 +1034,9 @@ def register_routes(application, connection, database):
                             "skill_overlap": match["skill_overlap"], "rank_score": match["rank_score"],
                             "matched_skills": json.loads(match["matched_skills"]),
                             "jd_skills_not_mentioned": json.loads(match["jd_skills_not_mentioned"])}
-                        similarity.validate_result(result, user["resume_text"], pipeline.extract_job_description(match))
+                        # Saved results were checked against their text; the job hash still pins it.
+                        if job_text.parts(job_text.load(match["raw_json"])):
+                            similarity.validate_result(result, user["resume_text"], pipeline.extract_job_description(match))
                     text = email_text(dict(user), matches, store.settings(conn, user["id"])["include_gaps"])
                     if len(text) > 10000:
                         raise ValueError("Similarity digest exceeds email text limit")
@@ -1097,4 +1127,5 @@ def register_routes(application, connection, database):
     contact_queue.register_routes(routes, connection)
     from backend import job_relevance
     job_relevance.register_worker(routes, connection)
+    job_text.register_routes(routes, connection)
     application.register_blueprint(routes)

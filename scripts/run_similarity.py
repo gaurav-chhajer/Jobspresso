@@ -5,8 +5,9 @@ import json
 import time
 import requests
 
-from backend import career_sources
+from backend import career_sources, job_text
 from backend.local_embeddings import LocalScorer
+from scripts import job_text_cache
 
 logger = logging.getLogger(__name__)
 MAX_LOCAL_EVALUATIONS = 1000
@@ -47,7 +48,9 @@ def score_pending(client, deadline, scorer=None):
                         not isinstance(item.get("company_name"), str)):
                     raise ValueError("Invalid similarity work item")
                 try:
+                    item = dict(item, job=job_text_cache.hydrate(item["job"]))
                     prepared = career_sources.prepare_job(item["job"], deadline - 30)
+                    job_text_cache.require_text(prepared)
                 except (requests.RequestException, ValueError, KeyError, TypeError) as error:
                     failed = True
                     response = error.response if isinstance(error, requests.RequestException) else None
@@ -67,10 +70,12 @@ def score_pending(client, deadline, scorer=None):
                         raise ValueError("Invalid prepared similarity description")
                     if not detail["eligible"]:
                         continue
-                    item = dict(item, job=detail["job"], fingerprint=detail["fingerprint"])
+                    item = dict(item, job=job_text_cache.remember(prepared, detail["job"]),
+                                fingerprint=detail["fingerprint"])
                 value = scorer.score(item["user"], item["job"], item["company_name"])
                 reply = client.call("similarity", dict(user_id=next_user, job_id=item["job"]["id"],
-                                    fingerprint=item["fingerprint"], result=value))
+                                    fingerprint=item["fingerprint"], result=value,
+                                    text_parts=job_text.parts(job_text.load(item["job"]["raw_json"]))))
                 if reply.get("saved") is not True:
                     raise RuntimeError("Hosted similarity result was not acknowledged")
                 evaluated += 1

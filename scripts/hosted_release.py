@@ -55,9 +55,12 @@ def _metadata(value, request=False):
 
 def _atomic_json(path, value):
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    with temporary.open('x', encoding='utf-8') as handle:
-        json.dump(value, handle, separators=(',', ':'))
-    temporary.replace(path)
+    try:
+        with temporary.open('x', encoding='utf-8') as handle:
+            json.dump(value, handle, separators=(',', ':'))
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _publish_static(release):
@@ -344,13 +347,21 @@ def prepare_drive_release(request, expected_active):
         raise
 
 
+def _report_status(value):
+    """Deployment feedback only: a full disk must not take the running site down."""
+    try:
+        _atomic_json(STATUS, value)
+    except OSError as error:
+        logger.error('Deployment status could not be saved (%s); the site continues', type(error).__name__)
+
+
 def application():
     active = _metadata(_json_file(ACTIVE)) if ACTIVE.exists() else None
     request = _metadata(_json_file(REQUEST), request=True) if REQUEST.exists() else None
     if request and active and request['sha'] == active['sha']:
         app = _import_application(RELEASES / active['sha'])
-        _atomic_json(STATUS, {'run_id': request['run_id'], 'sha': request['sha'],
-                              'success': True, 'stage': None})
+        _report_status({'run_id': request['run_id'], 'sha': request['sha'],
+                        'success': True, 'stage': None})
         return app
     if request and (active is None or request['sha'] != active['sha']):
         stage = 'extract'
@@ -373,8 +384,8 @@ def application():
                 app = _import_application(release)
                 _publish_static(release)
                 _atomic_json(ACTIVE, {'sha': request['sha']})
-                _atomic_json(STATUS, {'run_id': request['run_id'], 'sha': request['sha'],
-                                      'success': True, 'stage': None})
+                _report_status({'run_id': request['run_id'], 'sha': request['sha'],
+                                'success': True, 'stage': None})
                 return app
         except (OSError, ValueError, RuntimeError, TypeError, ImportError, sqlite3.Error,
                 subprocess.SubprocessError, zipfile.BadZipFile) as error:
@@ -394,9 +405,9 @@ def application():
                              diagnostics.get('migration_step', 'unavailable'),
                              diagnostics.get('sqlite_errorname', 'unavailable'),
                              diagnostics.get('sqlite_errorcode', 'unavailable'))
-            _atomic_json(STATUS, {'run_id': request['run_id'], 'sha': request['sha'],
-                                  'success': False, 'stage': stage, 'error_code': type(error).__name__,
-                                  **diagnostics})
+            _report_status({'run_id': request['run_id'], 'sha': request['sha'],
+                            'success': False, 'stage': stage, 'error_code': type(error).__name__,
+                            **diagnostics})
             if importing:
                 raise
     return _import_application(RELEASES / active['sha'] if active else ROOT)

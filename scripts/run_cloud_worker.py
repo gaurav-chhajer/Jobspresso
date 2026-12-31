@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import json
 import logging
 import os
+from pathlib import Path
 import threading
 import time
 import uuid
@@ -18,9 +19,11 @@ import uuid
 import requests
 
 from backend import hosting, pipeline_skeleton as pipeline
-from backend import career_sources, groq_limits, role_titles, tavily_search, web_discovery
+from backend import career_sources, groq_limits, job_text, role_titles, tavily_search, web_discovery
 from backend.cloud_worker import MAX_BODY_BYTES, MAX_COMPANIES, MAX_WORK_ITEMS, MAX_JOBS, MAX_SCORE_BATCH, worker_key
 from backend.job_ingestion import deduplicate, mode_for_source, observation_batches
+
+from scripts import job_text_cache
 
 logger = logging.getLogger(__name__)
 MATCHING_SECONDS = 50 * 60
@@ -496,7 +499,7 @@ def _fetch_and_score(client, deadline, fetch_only, pool, stop=None, *, allow_par
                 jobs = downloaded.result()
                 stage = "snapshot"
                 mode = mode_for_source(source)
-                jobs = deduplicate(jobs, mode)
+                jobs = job_text_cache.store_and_slim(deduplicate(jobs, mode))
                 envelope = dict(company_id=company['id'], fingerprint=company['fingerprint'], mode=mode)
                 # A large complete feed cannot be split into closing snapshots:
                 # each part would close jobs from the other parts. Transfer it
@@ -605,6 +608,7 @@ def discover_roles(client, api_keys, deadline, stop=None):
                 rejected += 1
                 logger.warning('Web posting unverified: search_id=%s platform=%s error=%s',
                                search['id'], search['platform'], type(error).__name__)
+        job_text_cache.put(job_text.parts(posting['raw_json']) for posting in postings)
         # A hosted write failure propagates; uncertain saves are never replayed here.
         outcome = dict(id=search['id'], status=status, postings=postings, rejected=rejected)
         if quota_exhausted:
@@ -642,9 +646,12 @@ def score_pending_deterministic(client, deadline, scorer, stop=None):
         pool.close(result)
 
 
-def save_score_result(client, item, result):
-    reply = client.call("score", dict(user_id=item["user"]["id"], job_id=item["job"]["id"],
-                                      fingerprint=item["fingerprint"], result=result))
+def save_score_result(client, item, result, text_parts=None):
+    payload = dict(user_id=item["user"]["id"], job_id=item["job"]["id"],
+                   fingerprint=item["fingerprint"], result=result)
+    if text_parts:
+        payload["text_parts"] = text_parts  # Quoted evidence is checked against this text, never stored.
+    reply = client.call("score", payload)
     if reply.get("saved") is True:
         logger.info("Saved score user_id=%s job_id=%s", item["user"]["id"], item["job"]["id"])
         return True
@@ -778,7 +785,9 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                 continue
             scores += 1
             try:
+                item = dict(item, job=job_text_cache.hydrate(item['job']))
                 prepared = career_sources.prepare_job(item['job'], deadline - 120)
+                job_text_cache.require_text(prepared)
             except career_sources.CareerJobUnavailable as unavailable:
                 try:
                     reply = client.call('job-unavailable', dict(user_id=after, job_id=item['job']['id'],
@@ -851,7 +860,8 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                         raise ValueError('Description response identity changed')
                     if not detail['eligible']:
                         continue
-                    item = dict(item, job=detail['job'], fingerprint=detail['fingerprint'])
+                    item = dict(item, job=job_text_cache.remember(prepared, detail['job']),
+                                fingerprint=detail['fingerprint'])
                 stage = "evaluation"
                 if isinstance(pool, DeterministicScoringPool):
                     pending_scores.append((item, pool.submit(item["user"], item["job"], item["company_name"])))
@@ -859,7 +869,8 @@ def _score_pending(client, deadline, pool, successful=None, failed=False, stop=N
                 # Only an explicit Groq rate-limit rejection permits advancing a key.
                 result = pool.score(item["user"], item["job"], item["company_name"])
                 stage = "save"
-                if save_score_result(client, item, result):
+                if save_score_result(client, item, result,
+                                     text_parts=job_text.parts(job_text.load(item["job"]["raw_json"]))):
                     saved += 1
             except groq_limits.CooldownPending:
                 raise
@@ -999,4 +1010,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    job_text_cache.configure(Path(__file__).resolve().parents[1] / "data")
     raise SystemExit(main())

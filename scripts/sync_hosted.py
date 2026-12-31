@@ -10,7 +10,7 @@ from contextlib import closing
 
 from backend import local_embeddings
 from backend.job_ingestion import observation_batches
-from scripts import run_cloud_worker as remote, run_similarity
+from scripts import job_text_cache, run_cloud_worker as remote, run_similarity
 
 logger = logging.getLogger(__name__)
 MAX_LOCAL_JOBS = 100000
@@ -74,6 +74,7 @@ def synchronize(conn, client, deadline, stop):
                 job.pop('id')
                 job['raw_json'] = json.loads(job['raw_json'])
                 jobs.append(job)
+            jobs = job_text_cache.store_and_slim(jobs)
             envelope = dict(company_id=hosted['id'], fingerprint=hosted['fingerprint'], mode='observed')
             for batch in observation_batches(envelope, jobs, remote.MAX_JOBS, remote.MAX_BODY_BYTES):
                 if stop.is_set() or time.monotonic() >= deadline - 120:

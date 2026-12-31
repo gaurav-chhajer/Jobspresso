@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import requests
 
 from backend import cloud_worker, role_titles, tavily_search, web_discovery
-from scripts import run_cloud_worker as runner, run_pipeline
+from scripts import job_text_cache, run_cloud_worker as runner, run_pipeline
 from tests import test_cloud_worker, test_evaluation
 
 NOW = datetime(2026, 11, 10, 6, tzinfo=timezone.utc)
@@ -182,6 +182,8 @@ class DiscoveryTests(unittest.TestCase):
         self.conn.execute('UPDATE jobs SET is_active=0 WHERE company_id IN (1,2)')
         self.conn.commit()
         self.assertEqual(len(self.call('work').json['items']), 1)
+        # The PC cached this text when it verified the posting.
+        job_text_cache.put([{'descriptionHtml': posting()['raw_json']['descriptionHtml']}])
         client = MagicMock()
         client.call.side_effect = lambda path, data=None: self.call(path, data).json
         pool = MagicMock(reporting_failed=False)

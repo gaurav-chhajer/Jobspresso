@@ -2,6 +2,7 @@ import os
 import json
 import smtplib
 import sqlite3
+import tempfile
 import threading
 import unittest
 from datetime import datetime, timezone
@@ -12,7 +13,7 @@ import requests
 from backend import (automatic_matching, cloud_worker, deterministic_scoring, groq_requirement_assessor,
                      local_embeddings, pipeline_skeleton as pipeline, role_titles)
 from backend.app import create_app
-from scripts import run_cloud_worker as runner
+from scripts import job_text_cache, run_cloud_worker as runner
 from scripts import watch_hosted_jobs as watcher
 from tests import test_evaluation, test_web_flows
 
@@ -182,6 +183,10 @@ class CloudEndpointTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.client = self.app.test_client()  # No browser session or CSRF token.
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.addCleanup(job_text_cache.configure, None)
+        job_text_cache.configure(cache.name)
 
     def call(self, route, data=None):
         if data is None:
@@ -1042,13 +1047,18 @@ class CloudEndpointTests(unittest.TestCase):
         self.assertTrue(prepared.json['eligible'])
         self.assertEqual(self.call('score', self.score_data(item)).status_code, 409)
         updated = dict(item, job=prepared.json['job'], fingerprint=prepared.json['fingerprint'])
-        self.assertEqual(self.call('score', self.score_data(updated)).json, {'saved': True})
+        self.assertNotIn('complete JD tail', self.conn.execute('SELECT raw_json FROM jobs WHERE id=1').fetchone()[0])
+        self.assertEqual(self.call('score', self.score_data(updated)).status_code, 400)
+        self.assertEqual(self.call('score', dict(self.score_data(updated),
+                         text_parts={'descriptionHtml': '<p>Python and SQL; other text.</p>'})).status_code, 400)
+        self.assertEqual(self.call('score', dict(self.score_data(updated),
+                         text_parts={'descriptionHtml': data['description']})).json, {'saved': True})
         snapshot = [dict(external_id=item['job']['external_id'], title=item['job']['title'],
                          location=item['job']['location'], department=item['job']['department'],
                          url=item['job']['url'], raw_json=raw)]
         pipeline.upsert_jobs(self.conn, 1, snapshot)
         stored = self.conn.execute('SELECT raw_json FROM jobs WHERE id=1').fetchone()[0]
-        self.assertIn('complete JD tail', stored)
+        self.assertIn('text_digest', stored)
         self.assertEqual(self.conn.execute('SELECT is_stale FROM scores WHERE user_id=1 AND job_id=1').fetchone()[0], 0)
         snapshot[0]['raw_json'] = dict(raw, listing_version='changed-version')
         pipeline.upsert_jobs(self.conn, 1, snapshot)
@@ -1156,7 +1166,7 @@ class CloudRunnerTests(unittest.TestCase):
         for reply, continues in ((dict(saved=True), True), (runner.HostedInputsChanged('stale'), True),
                                  (dict(saved=False), False), (requests.Timeout('private'), False)):
             with self.subTest(reply=type(reply).__name__):
-                items = [dict(user=dict(id=1, resume_text='Synthetic'), job=dict(id=number, company_id=1),
+                items = [dict(user=dict(id=1, resume_text='Synthetic'), job=dict(id=number, company_id=1, raw_json='{}'),
                               company_name='Synthetic', fingerprint='0' * 64) for number in (1, 2)]
                 client, pool = MagicMock(), MagicMock()
                 client.call.side_effect = [dict(next=1, items=items), reply, dict(saved=True), dict(next=None, items=[])]
