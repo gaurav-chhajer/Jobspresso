@@ -15,7 +15,7 @@ from flask import Flask, flash, g, jsonify, redirect, render_template, request, 
 from werkzeug.utils import secure_filename
 
 from backend import accounts, admin, automatic_matching, cloud_worker, email_unsubscribe, feedback, google_accounts, groq_limits, hosting, job_text, matching_tasks, resumes, scoring_feedback, store, tracker_analytics, workflow_monitor
-from backend import reach_out_billing, reach_out_packs
+from backend import reach_out_billing, reach_out_packs, score_reports
 from backend.pipeline_skeleton import GROQ_API_KEY, extract_job_description, get_unsent_top_matches
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -434,8 +434,7 @@ def create_app(database_path=None, upload_dir=None):
             elif data["matches"]:
                 data["selected"] = data["matches"][0]
             if data["selected"]:
-                score_row = conn.execute("""SELECT s.id,s.fit_score,s.reasoning,s.matched_skills,s.missing_requirements,
-                        s.evaluation_json,s.deterministic_json,s.scored_at
+                score_row = conn.execute("""SELECT s.id,s.fit_score,s.scored_at
                     FROM scores s WHERE s.user_id=? AND s.job_id=? AND s.is_stale=0""",
                     (user_id, data["selected"]["job_id"])).fetchone()
                 if score_row:
@@ -445,6 +444,14 @@ def create_app(database_path=None, upload_dir=None):
                         WHERE user_id=? AND job_id=? AND score_signature=?""",
                         (user_id, data["selected"]["job_id"], signature)).fetchone()
                     data["selected"]["score_feedback_rating"] = vote["rating"] if vote else None
+                if data["selected"]["report_removed"] and not data["selected"]["is_stale"]:
+                    try:
+                        data["selected"]["report_rebuilding"] = score_reports.request(
+                            conn, user_id, data["selected"]["job_id"], utc_now())
+                    except sqlite3.OperationalError:
+                        # Another write holds the database; reloading the page asks again.
+                        application.logger.warning("Score report request deferred (job_id=%s)", data["selected"]["job_id"])
+                        data["selected"]["report_rebuilding"] = True
                 try:
                     data["selected"]["description"] = extract_job_description(data["selected"])
                 except job_text.JobTextUnavailable:

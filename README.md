@@ -2250,3 +2250,14 @@ existing database, work on a verified downloaded copy; the source is never chang
 ```powershell
 .\.venv\Scripts\python.exe -B -m scripts.shrink_job_text source.db smaller.db
 ```
+
+### Score reports
+
+Every score is kept. The evidence report behind it is stored compressed in
+`scores.deterministic_json` (`backend/score_reports.py`) inside a 120 MB allowance.
+When the allowance is used up, reports are removed in this order: outdated scores,
+then the lowest scores, and last the reports that someone asked to see again. The
+score, job lists, filters and emails keep working. Opening a match whose report was
+removed asks the PC worker to rebuild it, which takes about a minute and needs the PC
+to be on. Hosted cleanup compresses reports saved by earlier releases in batches.
+Never edit the released compression dictionary; add a new format byte instead.

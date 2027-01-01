@@ -37,6 +37,7 @@ from backend.email_unsubscribe import unsubscribe_url
 DB_PATH = str(Path(__file__).resolve().parents[1] / "data" / "jobs.db")
 FETCH_TIMEOUT_SECONDS = (15, 60)
 MIN_EMAIL_SCORE = 60
+REPORT_REMOVED_NOTE = "Review this match in Jobspresso to load the explanation for its score."
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 # Override the documented default with GROQ_MODEL when choosing another model.
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "qwen/qwen3.8-27b")
@@ -950,21 +951,27 @@ def store_score(conn, job_id, user_id, result):
     if "status" in result or "components" in result:
         validate_evaluation(result)
         evaluation = json.dumps(result)
+    report = None
+    if "deterministic_breakdown" in result:
+        from backend import score_reports
+        report = score_reports.encode(result["deterministic_breakdown"])
     conn.execute(
         """
-        INSERT INTO scores (job_id, user_id, fit_score, reasoning, matched_skills, missing_requirements, scored_at, is_stale, evaluation_json, deterministic_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        INSERT INTO scores (job_id, user_id, fit_score, reasoning, matched_skills, missing_requirements, scored_at, is_stale, evaluation_json, deterministic_json, report_bytes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
         ON CONFLICT(job_id, user_id) DO UPDATE SET
             fit_score=excluded.fit_score, reasoning=excluded.reasoning,
             matched_skills=excluded.matched_skills, missing_requirements=excluded.missing_requirements,
-            scored_at=excluded.scored_at, is_stale=0, evaluation_json=excluded.evaluation_json,
-            deterministic_json=excluded.deterministic_json
+            scored_at=CASE WHEN scores.is_stale=0 AND scores.fit_score=excluded.fit_score
+                THEN scores.scored_at ELSE excluded.scored_at END,
+            report_requested_at=CASE WHEN scores.is_stale=0 THEN scores.report_requested_at END,
+            is_stale=0, evaluation_json=excluded.evaluation_json,
+            deterministic_json=excluded.deterministic_json, report_bytes=excluded.report_bytes
         """,
         (job_id, user_id, result["fit_score"], result["reasoning"],
          json.dumps(result.get("matched_skills", [])), json.dumps(result.get("missing_requirements", [])),
          datetime.now(timezone.utc).isoformat(), evaluation,
-         json.dumps(result["deterministic_breakdown"], ensure_ascii=False, sort_keys=True)
-         if "deterministic_breakdown" in result else None),
+         report, len(report) if report is not None else 0),
     )
     conn.commit()
 
@@ -1066,7 +1073,7 @@ def _render_email_html(user_row, matches):
             if unknowns:
                 breakdown += f"<strong>Eligibility to confirm</strong><ul>{unknowns}</ul>"
         gaps_cell = (f'<td style="vertical-align:top;width:50%;"><strong>Gaps</strong>'
-                     f'<ul style="margin:4px 0;padding-left:18px;">{missing_html}</ul></td>') if include_gaps else ""
+                     f'<ul style="margin:4px 0;padding-left:18px;">{missing_html}</ul></td>') if include_gaps and m["reasoning"] else ""
         application_url = escape(safe_url(m["url"] or "") or "", quote=True)
         job_id = m["job_id"]
         if type(job_id) is not int or job_id <= 0:
@@ -1080,7 +1087,7 @@ def _render_email_html(user_row, matches):
                       font-size:13px;padding:2px 8px;border-radius:12px;margin-bottom:8px;">
             {m['fit_score']}% fit
           </div>
-            <p style="font-size:14px;color:#333;margin:8px 0;">{escape(m['reasoning'])}</p>
+            <p style="font-size:14px;color:#333;margin:8px 0;">{escape(m['reasoning'] or REPORT_REMOVED_NOTE)}</p>
             {breakdown}
           <table style="width:100%;font-size:13px;color:#444;">
             <tr>
@@ -1123,7 +1130,7 @@ def _render_email_text(user_row, matches):
         matched = ", ".join(json.loads(m["matched_skills"] or "[]")) or "-"
         missing = ", ".join(json.loads(m["missing_requirements"] or "[]")) or "-"
         lines.append(f"{m['title']} @ {m['company_name']} - {m['fit_score']}% fit")
-        lines.append(f"  {m['reasoning']}")
+        lines.append(f"  {m['reasoning'] or REPORT_REMOVED_NOTE}")
         if "evaluation_json" in m.keys() and m["evaluation_json"]:
             evaluation = validate_evaluation(json.loads(m["evaluation_json"]))
             if evaluation["fit_score"] != m["fit_score"]:
@@ -1136,7 +1143,7 @@ def _render_email_text(user_row, matches):
             for value in evaluation["unknown_eligibility"]:
                 lines.append(f"  Eligibility to confirm: {value}")
         lines.append(f"  Matches: {matched}")
-        if "include_gaps" not in m.keys() or m["include_gaps"]:
+        if m["reasoning"] and ("include_gaps" not in m.keys() or m["include_gaps"]):
             lines.append(f"  Gaps: {missing}")
         job_id = m["job_id"]
         if type(job_id) is not int or job_id <= 0:

@@ -12,7 +12,7 @@ from pathlib import Path
 import requests
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 
-from backend import accounts, ats_board_catalog, career_sources, hosting, job_text, matching_tasks, pipeline_skeleton as pipeline, store
+from backend import accounts, ats_board_catalog, career_sources, hosting, job_text, matching_tasks, pipeline_skeleton as pipeline, score_reports, store
 
 PAGES = (('overview', 'Overview'), ('queue', 'Matching queue'), ('email', 'Email and delivery'),
          ('quotas', 'Quotas'), ('users', 'Users'), ('invites', 'Invitations'),
@@ -118,6 +118,25 @@ def overview(conn, now):
     counts['scores_today'] = conn.execute('SELECT COUNT(*) FROM scores WHERE julianday(scored_at)>=julianday(?)', (midnight,)).fetchone()[0]
     counts['email_jobs_today'] = conn.execute("SELECT COUNT(*) FROM sent_log WHERE channel='email' AND julianday(sent_at)>=julianday(?)", (midnight,)).fetchone()[0]
     return counts
+
+
+def _review_clauses(conn, limit=30):
+    """Requirement excerpts the parser could not classify in the newest score reports."""
+    found = []
+    for row in conn.execute("""SELECT s.id,j.title,s.deterministic_json FROM scores s JOIN jobs j ON j.id=s.job_id
+            WHERE s.is_stale=0 AND s.deterministic_json IS NOT NULL ORDER BY s.id DESC LIMIT 100"""):
+        try:
+            clauses = json.loads(score_reports.decode(row['deterministic_json']))['requirement_coverage']['needs_review']
+        except (ValueError, KeyError, TypeError) as error:
+            # Older reports have no coverage section; one damaged report must not hide the page.
+            current_app.logger.info('Score report has no review clauses: score_id=%s error=%s',
+                                    row['id'], type(error).__name__)
+            continue
+        found.extend((row['id'], row['title'], clause) for clause in clauses
+                     if isinstance(clause, str) and 1 <= len(clause) <= 200)
+        if len(found) >= limit:
+            break
+    return found[:limit]
 
 
 def register_routes(app, connection, context, now, database, uploads):
@@ -422,19 +441,7 @@ def register_routes(app, connection, context, now, database, uploads):
                 FROM matching_tasks WHERE status='failed' AND last_error='scoring_failed'
                 ORDER BY updated_at DESC,user_id
                 """)
-            review_rows = conn.execute("""
-                WITH recent AS (
-                    SELECT id,job_id,deterministic_json FROM scores
-                    WHERE is_stale=0 AND deterministic_json IS NOT NULL
-                    ORDER BY id DESC LIMIT 100
-                )
-                SELECT recent.id,j.title,clause.value
-                FROM recent JOIN jobs j ON j.id=recent.job_id
-                JOIN json_each(CASE WHEN json_valid(recent.deterministic_json)
-                    THEN recent.deterministic_json END,'$.requirement_coverage.needs_review') clause
-                WHERE clause.type='text' AND length(clause.value) BETWEEN 1 AND 200
-                ORDER BY recent.id DESC,clause.key LIMIT 30
-                """).fetchall()
+            review_rows = _review_clauses(conn)
             suggestions = []
             section('Recent scores available for audit', ('Score ID', 'Job', 'Saved score'), """
                 SELECT s.id,j.title,s.fit_score FROM scores s JOIN jobs j ON j.id=s.job_id

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, request
 
-from backend import hosted_storage, job_text, match_reminders, matching_tasks, pipeline_skeleton as pipeline, role_titles, similarity, store
+from backend import hosted_storage, job_text, match_reminders, matching_tasks, pipeline_skeleton as pipeline, role_titles, score_reports, similarity, store
 from backend.evaluation import validate_evaluation
 from backend import groq_limits as groq_limits_module
 from scripts import run_pipeline
@@ -268,9 +268,16 @@ def register_routes(application, connection, database):
         if body():
             raise ValueError('Maintenance request must be empty')
         with run_pipeline.exclusive_cycle(Path(database).parent / 'pipeline.lock'):
-            removed = hosted_storage.purge_closed(connection(), datetime.now(timezone.utc))
-        current_app.logger.info('Closed job retention: removed=%s', removed)
-        return {'removed': removed, 'more': removed == hosted_storage.PURGE_BATCH}
+            conn = connection()
+            removed = hosted_storage.purge_closed(conn, datetime.now(timezone.utc))
+            with conn:
+                conn.execute('BEGIN IMMEDIATE')
+                compressed = score_reports.compress_batch(conn)
+                trimmed = score_reports.trim(conn)
+        current_app.logger.info('Hosted cleanup: closed_jobs=%s reports_compressed=%s reports_removed=%s',
+                                removed, compressed, trimmed)
+        return {'removed': removed,
+                'more': removed == hosted_storage.PURGE_BATCH or compressed == score_reports.COMPRESS_BATCH}
 
     @routes.post('/health')
     def health():
@@ -514,16 +521,34 @@ def register_routes(application, connection, database):
             raise ValueError("Too many candidate companies")
         company_ids = {store.integer(value, 1, 2147483647) for value in company_values}
         conn = connection()
+        requested_reports = ("SELECT j.* FROM scores s JOIN jobs j ON j.id=s.job_id "
+                             "JOIN companies c ON c.id=j.company_id WHERE " + score_reports.PENDING +
+                             " AND j.is_active=1 AND c.active=1" + pipeline.DETAIL_COOLDOWN_FILTER)
+        requested_since = score_reports.pending_since()
         user = conn.execute("""SELECT u.id,u.resume_text,u.preferences_json FROM users u
             JOIN accounts a ON a.user_id=u.id WHERE u.id>? AND u.active=1
             AND a.email_verified=1 AND trim(u.resume_text)<>''
             AND (?=0 OR NOT EXISTS (
                 SELECT 1 FROM scores s JOIN jobs j ON j.id=s.job_id JOIN companies c ON c.id=j.company_id
-                WHERE s.user_id=u.id AND s.is_stale=0 AND j.is_active=1 AND c.active=1))
-            ORDER BY u.id LIMIT 1""", (after,queue=='first')).fetchone()
+                WHERE s.user_id=u.id AND s.is_stale=0 AND j.is_active=1 AND c.active=1)
+                OR EXISTS (""" + requested_reports + """ AND s.user_id=u.id))
+            ORDER BY u.id LIMIT 1""", (after,queue=='first',requested_since)).fetchone()
         if user is None:
             return {"items": [], "next": None}
         items = []
+        def add_items(jobs):
+            for job in jobs:
+                company = conn.execute("SELECT name FROM companies WHERE id=?", (job["company_id"],)).fetchone()
+                items.append(dict(user=dict(user), job=dict(job), company_name=company[0],
+                                  fingerprint=fingerprint(work_identity(user, job))))
+
+        if queue == 'first':
+            # Someone is waiting for these, and a completed queue must not hide them.
+            add_items(conn.execute(requested_reports + ' AND s.user_id=? ORDER BY s.report_requested_at LIMIT ?',
+                                   (requested_since, user['id'], limit)).fetchall())
+            if items:
+                return {'items': items, 'next': user['id']}
+
         def empty_work():
             payload = {'items': [], 'next': user['id']}
             task = conn.execute("SELECT revision FROM matching_tasks WHERE user_id=? AND status<>'complete'", (user['id'],)).fetchone()
@@ -567,10 +592,7 @@ def register_routes(application, connection, database):
             return {"items": [], "next": user["id"], "role_profile_required": {
                 "user": required_user, "fingerprint": fingerprint(dict(user)),
                 "version": role_titles.VERSION, "model": pipeline.GROQ_MODEL}}
-        for job in candidates:
-            company = conn.execute("SELECT name FROM companies WHERE id=?", (job["company_id"],)).fetchone()
-            items.append(dict(user=dict(user), job=dict(job), company_name=company[0],
-                              fingerprint=fingerprint(work_identity(user, job))))
+        add_items(candidates)
         payload = {"items": items, "next": user["id"]}
         while queue and len(items)>1 and len(json.dumps(payload).encode())>MAX_BODY_BYTES:
             items.pop()
@@ -767,7 +789,9 @@ def register_routes(application, connection, database):
 
     @routes.post("/score")
     def score():
-        return save_one_score(body())
+        result = save_one_score(body())
+        keep_report_allowance()
+        return result
 
     @routes.post('/score-batch')
     def score_batch():
@@ -788,7 +812,17 @@ def register_routes(application, connection, database):
             status=result[1] if isinstance(result,tuple) else 200
             results.append(dict(user_id=item['user_id'],job_id=item['job_id'],status=status,
                                 **(result if status==200 else {})))
+        keep_report_allowance()
         return dict(results=results)
+
+    def keep_report_allowance():
+        conn = connection()
+        if not score_reports.over_limit(conn):
+            return
+        with run_pipeline.exclusive_cycle(Path(database).parent / 'pipeline.lock'), conn:
+            conn.execute('BEGIN IMMEDIATE')
+            removed = score_reports.trim(conn)
+        current_app.logger.info('Score reports removed to keep their allowance: count=%s', removed)
 
     def save_one_score(data):
         user_id, job_id = positive_id(data.get("user_id")), positive_id(data.get("job_id"))
@@ -802,15 +836,18 @@ def register_routes(application, connection, database):
                 return {"error": "Inputs changed; result discarded"}, 409
             if job["company_id"] not in matching_tasks.companies_for_user(conn, user_id):
                 return {"error": "Subscription changed; result discarded"}, 409
-            profile = role_titles.current(conn, user)
-            if profile is None or (profile["status"] == "ready" and
-                                   role_titles.match_index(job["title"], profile) is None):
-                return {"error": "Job title requires review; result discarded"}, 409
-            filtering_user = role_titles.filtering_user(user, profile)
-            if not pipeline.filter_jobs_for_user([job], pipeline.account_filtering_user(conn, filtering_user)):
-                return {"error": "Job preferences changed; result discarded"}, 409
+            # A requested report belongs to a score that is already saved and visible.
+            rebuilding = score_reports.is_pending(conn, user_id, job_id)
+            if not rebuilding:
+                profile = role_titles.current(conn, user)
+                if profile is None or (profile["status"] == "ready" and
+                                       role_titles.match_index(job["title"], profile) is None):
+                    return {"error": "Job title requires review; result discarded"}, 409
+                filtering_user = role_titles.filtering_user(user, profile)
+                if not pipeline.filter_jobs_for_user([job], pipeline.account_filtering_user(conn, filtering_user)):
+                    return {"error": "Job preferences changed; result discarded"}, 409
             existing = conn.execute("SELECT is_stale FROM scores WHERE user_id=? AND job_id=?", (user_id, job_id)).fetchone()
-            if existing and not existing[0]:
+            if existing and not existing[0] and not rebuilding:
                 return {"saved": False, "already_scored": True}
             result = data.get("result")
             if isinstance(result, dict) and "deterministic_breakdown" in result:

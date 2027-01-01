@@ -8,10 +8,9 @@ from flask import Blueprint, flash, g, redirect, request, url_for
 
 
 def score_signature(row):
-    """Return a stable opaque signature for the currently displayed saved score."""
+    """Identify the displayed score; its report may be removed and rebuilt without changing it."""
     payload = {key: row[key] for key in (
-        "id", "fit_score", "reasoning", "matched_skills", "missing_requirements",
-        "evaluation_json", "deterministic_json", "scored_at")}
+        "id", "fit_score", "scored_at")}
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -35,8 +34,7 @@ def register_routes(app, connection, now):
         conn = connection()
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("""SELECT s.id,s.fit_score,s.reasoning,s.matched_skills,s.missing_requirements,
-                    s.evaluation_json,s.deterministic_json,s.scored_at
+            row = conn.execute("""SELECT s.id,s.fit_score,s.scored_at
                 FROM scores s JOIN jobs j ON j.id=s.job_id
                 WHERE s.user_id=? AND s.job_id=? AND s.is_stale=0 AND j.is_active=1""",
                 (g.user["id"], job_id)).fetchone()

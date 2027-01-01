@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from backend import pipeline_skeleton as pipeline, store
+from backend import pipeline_skeleton as pipeline, score_reports, store
 
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,10 +61,9 @@ def backfill(conn, scorer, *, apply=False, backup_dir=None):
             if current_user is None or current_user[0] != user["resume_text"]:
                 raise RuntimeError("Profile changed during deterministic rescoring; results were not saved")
             for row, result in computed:
-                encoded = json.dumps(result["deterministic_breakdown"], ensure_ascii=False,
-                                     sort_keys=True, allow_nan=False)
+                encoded = score_reports.encode(result["deterministic_breakdown"])
                 cursor = conn.execute("""UPDATE scores SET fit_score=?,reasoning=?,matched_skills=?,
-                    missing_requirements=?,scored_at=?,is_stale=0,evaluation_json=NULL,deterministic_json=?
+                    missing_requirements=?,scored_at=?,is_stale=0,evaluation_json=NULL,deterministic_json=?,report_bytes=?
                     WHERE user_id=? AND job_id=? AND is_stale=1 AND fit_score=? AND EXISTS(
                         SELECT 1 FROM jobs j JOIN companies c ON c.id=j.company_id
                         WHERE j.id=scores.job_id AND j.is_active=1 AND c.active=1
@@ -72,7 +71,7 @@ def backfill(conn, scorer, *, apply=False, backup_dir=None):
                         AND c.name=?)""", (result["fit_score"], result["reasoning"],
                     json.dumps(result["matched_skills"], ensure_ascii=False),
                     json.dumps(result["missing_requirements"], ensure_ascii=False),
-                    datetime.now(timezone.utc).isoformat(), encoded, user["id"], row["job_id"],
+                    datetime.now(timezone.utc).isoformat(), encoded, len(encoded), user["id"], row["job_id"],
                     row["prior_score"], row["title"], row["raw_json"], row["department"], row["location"],
                     row["company_name"]))
                 if cursor.rowcount != 1:

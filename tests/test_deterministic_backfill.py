@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -5,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from backend import score_reports
 from backend.migrate import apply_migrations
 from backend.pipeline_skeleton import SCHEMA
 from scripts.backfill_deterministic_scores import backfill
@@ -71,7 +73,7 @@ class DeterministicBackfillTests(unittest.TestCase):
             self.assertEqual(saved.execute("SELECT fit_score,is_stale FROM scores").fetchone(), (70, 1))
         row = self.conn.execute("SELECT fit_score,is_stale,deterministic_json FROM scores").fetchone()
         self.assertEqual(row[0:2], (75, 0))
-        self.assertIn('"score": 75', row[2])
+        self.assertEqual(json.loads(score_reports.decode(row[2]))["score"], 75)
 
 
 if __name__ == "__main__":

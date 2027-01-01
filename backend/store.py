@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import timedelta
+from backend import score_reports
 from backend.evaluation import validate_evaluation
 from backend.locations import matches as location_matches
 from urllib.parse import urlsplit
@@ -93,6 +94,7 @@ def match(row):
     item["evaluation"] = validate_evaluation(json.loads(item["evaluation_json"])) if item.get("evaluation_json") else None
     item["deterministic"] = _deterministic_breakdown(item.get("deterministic_json"))
     item["requirement_coverage"] = requirement_coverage(item["deterministic"])
+    item["report_removed"] = score_reports.is_removed(item)
     item["url"] = safe_url(item["url"] or "")
     return item
 
@@ -116,7 +118,7 @@ def requirement_coverage(breakdown):
 def _deterministic_breakdown(value):
     if not value:
         return None
-    result = json.loads(value)
+    result = json.loads(score_reports.decode(value))
     if (isinstance(result, dict) and "weights" not in result and
             result.get("scorer_version") == "deterministic-v2" and
             result.get("weights_version") == "weights-v1"):

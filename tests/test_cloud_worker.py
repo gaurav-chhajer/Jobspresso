@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 import requests
 
 from backend import (automatic_matching, cloud_worker, deterministic_scoring, groq_requirement_assessor,
-                     local_embeddings, pipeline_skeleton as pipeline, role_titles)
+                     local_embeddings, pipeline_skeleton as pipeline, role_titles, score_reports)
 from backend.app import create_app
 from scripts import job_text_cache, run_cloud_worker as runner
 from scripts import watch_hosted_jobs as watcher
@@ -574,7 +574,7 @@ class CloudEndpointTests(unittest.TestCase):
         saved = self.conn.execute("SELECT evaluation_json,deterministic_json,fit_score FROM scores WHERE job_id=? AND user_id=1",
                                   (item["job"]["id"],)).fetchone()
         self.assertIsNone(saved["evaluation_json"])
-        self.assertEqual(json.loads(saved["deterministic_json"])["score"], saved["fit_score"])
+        self.assertEqual(json.loads(score_reports.decode(saved["deterministic_json"]))["score"], saved["fit_score"])
 
     def test_groq_requirement_assessment_uses_only_primary_and_secondary_keys(self):
         first = MagicMock()
