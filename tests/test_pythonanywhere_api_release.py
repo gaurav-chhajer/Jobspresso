@@ -7,6 +7,7 @@ import json
 import os
 import runpy
 import sqlite3
+import subprocess
 import sys
 from subprocess import CompletedProcess
 from pathlib import Path, PurePosixPath
@@ -26,6 +27,14 @@ RUN = 'b' * 32
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_this_repository_fits_the_hosted_release_limits(self):
+        # The host checks these only during a deployment, after every test has passed.
+        listed = subprocess.run(['git', 'ls-files', '-z', 'backend', 'frontend', 'scripts'], cwd=api.ROOT,
+                                capture_output=True, check=True, timeout=15).stdout.split(b'\0')
+        paths = [api.ROOT / os.fsdecode(name) for name in listed if name]
+        self.assertLessEqual(len(paths), release.MAX_FILES)
+        self.assertLessEqual(sum(path.stat().st_size for path in paths), release.MAX_EXTRACTED_BYTES)
+
     def test_wsgi_disables_bytecode_before_loading_hosted_application(self):
         def load_application():
             self.assertTrue(sys.dont_write_bytecode)
